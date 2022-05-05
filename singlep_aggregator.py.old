@@ -1,0 +1,317 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+
+# Copyright (c) 2010-2013 Roger Light <roger@atchoo.org>
+#
+# All rights reserved. This program and the accompanying materials
+# are made available under the terms of the Eclipse Distribution License v1.0
+# which accompanies this distribution.
+#
+# The Eclipse Distribution License is available at
+#   http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# Contributors:
+#    Roger Light - initial implementation
+# Copyright (c) 2010,2011 Roger Light <roger@atchoo.org>
+# All rights reserved.
+
+# This shows a simple example of an MQTT subscriber.
+
+#import context  # Ensures paho is in PYTHONPATH
+
+import paho.mqtt.client as mqtt
+import time
+from queue import Queue
+import json
+from io import StringIO
+import time
+import signal
+
+class GracefulKiller:
+    def __init__(self):
+        self.kill_now = False
+        signal.signal(signal.SIGINT, self.exit_gracefully)
+        signal.signal(signal.SIGTERM, self.exit_gracefully)
+
+    def exit_gracefully(self, *args):
+        self.kill_now = True
+
+def time_ns():
+    return int(time.time() * 1e9)
+
+aggregated = 0
+timestamp_init = -1.0
+step = 60
+MQTT_TOPIC = [('/mqtt_maeve/multipose/kp3d/device6',0), ('/mqtt_maeve/multipose/kp3d/device5',0), ('/mqtt_maeve/multipose/kp3d/device4',0)]
+prev_time_dev6 = time_ns()
+prev_time_dev5 = time_ns()
+prev_time_dev4 = time_ns()
+
+FILE_STATS_CAM = "cam1.csv"
+FILE_STATS_OUT = "out1.csv"
+FILE_STATS_NET = "net1.csv"
+FILE_STATS_LOSS = "loss1.csv"
+
+def get_elapsed(start, end):
+    hours, rem = divmod((end - start), 3600 * 1e9)
+    minutes, rem = divmod(rem, 60 * 1e9)
+    seconds, rem = divmod(rem, 1e9)
+    milli, rem = divmod(rem, 1e6)
+    micro, nano = divmod(rem, 1e3)
+    return "{:0>2}:{:0>2}:{:0>2} {:0>3}:{:0>3}:{:0>3}".format(
+        int(hours), int(minutes), int(seconds), int(milli), int(micro), int(nano))
+
+def on_connect(mqttc, obj, flags, rc):
+    print("rc: " + str(rc))
+
+#q1=Queue()
+#q2=Queue()
+
+q1 = []
+q1_received = 0
+q2 = []
+q2_received = 0
+q3 = []
+q3_received = 0
+
+def on_message(mqttc, obj, msg):
+    global timestamp_init, prev_time_dev4, prev_time_dev5, prev_time_dev6, step
+    global q1_received, q2_received, q3_received
+    topic=msg.topic
+    m_decode=str(msg.payload)
+    #print(m_decode)
+    m_decode = m_decode[2: len(m_decode)-1]
+    #m_decode = m_decode.replace("null", "[]")
+    #print(m_decode)
+    m_in=json.loads(m_decode) 
+    # print(m_in)    
+    t = time_ns()
+
+    if timestamp_init == -1:
+        timestamp_init = m_in['timestamp']
+
+    if (topic == '/mqtt_maeve/multipose/kp3d/device6'):
+        # step = 0.9 * step +  0.1 * ((t - prev_time_dev6) * 1e-6)
+        print("Network Inter Latency: ", (t - prev_time_dev6) * 1e-6)
+        prev_time_dev6 = time_ns()
+        q3.append(m_in)
+        q3_received += 1
+    elif (topic == '/mqtt_maeve/multipose/kp3d/device5'):
+        # step = 0.9 * step +  0.1 * ((t - prev_time_dev5) * 1e-6)
+        print("Network Inter Latency: ", (t - prev_time_dev5) * 1e-6)
+        prev_time_dev5 = time_ns()
+        q2.append(m_in)
+        q2_received += 1
+    elif (topic == '/mqtt_maeve/multipose/kp3d/device4'):
+        # step = 0.9 * step +  0.1 * ((t - prev_time_dev4) * 1e-6)
+        print("Network Inter Latency: ", (t - prev_time_dev4) * 1e-6)
+        prev_time_dev4 = time_ns()
+        q1.append(m_in)
+        q1_received += 1
+    else:
+        print("topic: ", topic)
+
+    print("Network Latency FPS: ", 1e9 / (m_in['timestamp_pub'] - t))
+    f = open(FILE_STATS_NET, "a")
+    f.write("{}\n".format(1e9 / (m_in['timestamp_pub'] - t)))
+    f.close()
+    
+    #m_decode=str(msg.payload.decode("utf-8"))
+    
+    #print("data Received type",type(m_decode))
+    
+    
+    
+
+    #print("data Received",m_decode)
+    #print(m_decode[120])
+    
+    
+    #json_msg = json.loads(M_decode)
+    
+    #print(msg.topic + " " + str(msg.qos) + " " + str(msg.payload))
+
+
+def on_publish(mqttc, obj, mid):
+    print("mid: " + str(mid))
+
+
+def on_subscribe(mqttc, obj, mid, granted_qos):
+    print("Subscribed: " + str(mid) + " " + str(granted_qos))
+
+
+def on_log(mqttc, obj, level, string):
+    print(string)
+
+
+from statistics import mean
+
+import numpy as np
+
+def dist3d(point1, point2):
+    p1 = np.array([point1[0], point1[1], point1[2]])
+    p2 = np.array([point2[0], point2[1], point2[2]])
+
+    squared_dist = np.sum((p1-p2)**2, axis=0)
+    dist = np.sqrt(squared_dist)
+    return dist
+
+
+def find_center(keypoints):
+    # print("AAAA", keypoints)
+    keypoints2 = [x for x in keypoints if x and x != [] and x[0]]
+    #print(list(map(mean, zip(*keypoints))))
+    return list(map(mean, zip(*keypoints2)))
+
+
+data = []
+def fusion(keypoint_set, t, kp2d3d_set):
+   
+    #per ogni kp
+    centers = []
+    #print(keypoint_set)
+    for i in keypoint_set:
+        #print(i)
+        centers.append(find_center(i))
+
+    print(centers)
+
+    p ={}
+    kp_tot = [None] * 18
+    for i in range(0,18):
+        
+        #per ogni set
+        kp = []
+        for set in range(0, len(keypoint_set)):
+            if keypoint_set[set][i]:
+                if keypoint_set[set][i][0] and dist3d(keypoint_set[set][i], centers[set]) < 1.5:
+                    kp.append(keypoint_set[set][i])
+
+        media = list(map(mean, zip(*kp)))
+        # print(len(kp))
+        if len(kp) >=3:
+            for j in kp:
+                #print(dist3d(media, j))
+                if dist3d(media, j) >= 0.4:
+                    #print("rimuovo1")
+                    kp.remove(j)
+                    #print(kp)
+                    break
+        media = list(map(mean, zip(*kp)))
+        kp_tot[i] = media
+
+    p['con'] = [kp_tot]
+    p['timestamp'] = t
+    p['kp_set'] = keypoint_set
+    p['kp_origin'] = kp2d3d_set
+    perc_avg_kps = len([kp for kp in kp_tot if len(kp) > 0]) / 0.18
+    print("% Detected KP: ", perc_avg_kps)
+    f = open(FILE_STATS_CAM, "a")
+    f.write("{}\n".format(perc_avg_kps))
+    f.close()
+    print(json.dumps(p))
+    data.append(p)
+
+
+
+# If you want to use a specific client id, use
+# mqttc = mqtt.Client("client-id")
+# but note that the client id must be unique on the broker. Leaving the client
+# id parameter empty will generate a random id for you.
+mqttc = mqtt.Client()
+mqttc.on_message = on_message
+mqttc.on_connect = on_connect
+mqttc.on_publish = on_publish
+mqttc.on_subscribe = on_subscribe
+mqttc.username_pw_set(username="nvidia",password="nvidia")
+# Uncomment to enable debug messages
+# mqttc.on_log = on_log
+#MQTT_TOPIC = [("1",0),("2",0),("3",0)]
+mqttc.connect("0.0.0.0", 1883, 60)
+mqttc.subscribe(MQTT_TOPIC)
+
+#mqttc.loop_forever()
+
+mqttc.loop_start()
+
+while timestamp_init == -1:
+    pass
+# time.sleep(5)
+
+f = open(FILE_STATS_CAM, "w")
+f.write("percentage_avg_kps\n")
+f.close()
+
+f = open(FILE_STATS_OUT, "w")
+f.write("out_fps\n")
+f.close()
+
+f = open(FILE_STATS_NET, "w")
+f.write("net_latency_fps\n")
+f.close()
+
+killer = GracefulKiller()
+
+while not killer.kill_now:
+    q1_data = None
+    q2_data = None
+    q3_data = None
+    print("-------------------------------------")
+    s = time_ns()
+    error = 0.5 * step
+    kp_set = []
+    kp2d3d_set = []
+    timestamps = []
+    for i, q in enumerate([q1, q2, q3]):
+        if q: #se si vuole l'indice, usare enumerate di q1 e q2 ( next((i for i, item in enumerate(dicts) if item["name"] == "Pam"), None) )
+            q_data = next((item for item in q if item["timestamp"] <= timestamp_init + error and item['timestamp'] >= timestamp_init - error), None)
+            print ("q_data ", q_data)
+            if q_data:
+                # q1.clear()
+                if q_data['continuousState']:
+                    kp_set.append(q_data['continuousState'][0])
+                    kp2d3d_set.append({"frame_id": q_data["frame_id"]})
+                    timestamps.append(q_data['timestamp'])
+                
+                del q[0:q.index(q_data) + 1]
+
+    print ("current timestamp ", timestamp_init)
+    aggregated += len(kp_set)
+    if not kp_set:
+        print("kp_set empty")
+        timestamps = []
+        for q in [q1, q2, q3]:
+            if q:
+                timestamps.append(q[0]["timestamp"])
+            # q.clear()
+        if len(timestamps) > 0:
+            timestamp_init = max(min(timestamps) + error, timestamp_init)
+        else: 
+            time.sleep(step / 1000)
+        continue
+
+    timestamp_init = max(timestamps + [timestamp_init]) + step
+
+    print(len(kp_set), ": ", timestamps)
+    fusion(kp_set, max(timestamps), kp2d3d_set)
+
+    e = time_ns()
+    print("Output FPS: ", 1e9 / (e - s))
+
+    f = open(FILE_STATS_OUT, "a")
+    f.write("{}\n".format(1e9 / (e - s)))
+    f.close()
+
+    time.sleep(step / 1000)
+
+    
+with open('data.json', 'w') as outfile:
+    json.dump(data, outfile)
+
+with open(FILE_STATS_LOSS, "w") as fd:
+    tot_received = 0
+    for i, q_received in enumerate([q1_received, q2_received, q3_received]):
+        fd.write("q{}_received_pdu,{}\n".format(i, q_received))
+        tot_received += q_received
+    fd.write("aggregated_pdu,{}\n".format(aggregated))
+    fd.write("perc_aggregated,{}\n".format(aggregated / tot_received))

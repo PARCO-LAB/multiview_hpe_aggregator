@@ -1,0 +1,9 @@
+# Custom
+.vscode
+
+Dockerfile*
+docker/*.log
+docker/*.yaml
+docker/*.env
+
+.venv/

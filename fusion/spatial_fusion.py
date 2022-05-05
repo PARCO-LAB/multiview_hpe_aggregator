@@ -1,0 +1,127 @@
+"""
+
+"""
+
+import math
+import numpy as np
+from sklearn.cluster import DBSCAN
+from sklearn.preprocessing import StandardScaler
+
+from skeleton import Skeleton
+
+KEYPOINT_COUPLES = [(4, 10), (3, 9)]
+# KEYPOINT_COUPLES = [(0, 2), (3, 4)]
+
+
+class SpatialFusion:
+    @staticmethod
+    def feature_extraction(skeletons):
+        # Calculate centers
+        centers = Skeleton.center(skeletons)
+        centers_dist_origin = np.linalg.norm(centers, axis=1)
+
+        # Calculate shapes
+        shapes = []
+        for couple in KEYPOINT_COUPLES:
+            shapes.append(Skeleton.dist(skeletons[:, couple[0]], skeletons[:, couple[1]]))
+        with np.testing.suppress_warnings() as sup:
+            sup.filter(RuntimeWarning)
+            shapes_mean = np.nan_to_num(np.nanmean(np.array(shapes), axis=0))
+
+        num_kps = skeletons.shape[-2]
+        skeletons = np.insert(skeletons, skeletons.shape[-1],
+                              np.array([centers_dist_origin] * num_kps).transpose(), axis=-1)
+        skeletons = np.insert(skeletons, skeletons.shape[-1],
+                              np.array([shapes_mean] * num_kps).transpose(), axis=-1)
+        return skeletons
+
+    @staticmethod
+    def run(skeletons, mode="dbscan"):
+        valid_kps_count = Skeleton.count_valid(skeletons)
+        skeletons_shape = list(skeletons.shape)
+        skeletons_shape[-1] += 1  # with labels
+        label_idx = skeletons_shape[-1] - 1
+
+        # Preprocessing
+        data_preprocessed = SpatialFusion.feature_extraction(skeletons)
+
+        # Clustering
+        if mode == "dbscan":
+            average_kps_count = np.mean(valid_kps_count)
+            average_dist_center = Skeleton.dist_center_mean(skeletons)
+
+            min_samples = max(int(average_kps_count / 2), 1)
+            eps = max(average_dist_center, 0.001)
+            data_reshape = data_preprocessed.reshape((-1, data_preprocessed.shape[-1]))
+            data = Skeleton.remove_nan(data_reshape)
+            db = DBSCAN(eps=eps, min_samples=min_samples).fit(data)
+            labels = db.labels_
+
+            skeletons = skeletons.reshape((-1, skeletons.shape[-1]))
+            nan = np.isnan(skeletons).any(axis=-1)
+            skeletons = np.insert(skeletons, skeletons.shape[-1],
+                                  [np.nan] * data_reshape.shape[0], axis=-1)
+            skeletons[~nan, label_idx] = labels
+        else:
+            raise ValueError("mode string not recognized")
+
+        # Remove outliers
+        outliers = skeletons[:, label_idx] == -1
+        skeletons[outliers] = np.array([np.nan] * skeletons_shape[-1])
+        skeletons = skeletons.reshape(skeletons_shape)
+        skeletons = np.delete(skeletons, label_idx, axis=-1)
+
+        accumulate_count = 0
+        clusters = []
+        for skeleton_valid_kps_count in valid_kps_count:
+            skeleton_labels = labels[accumulate_count:accumulate_count + skeleton_valid_kps_count]
+            skeleton_labels = [e for e in skeleton_labels if e != -1]
+            if len(skeleton_labels) != 0:
+                clusters.append(math.ceil(np.mean(skeleton_labels)))
+            else:
+                clusters.append(-1)
+            accumulate_count += skeleton_valid_kps_count
+        if len(clusters) == 1:
+            clusters = [0]
+
+        merged_skeletons = []
+        for cluster in set([e for e in clusters if e != -1]):
+            indexes_of_cluster = np.argwhere(np.array(clusters) == cluster).flatten()
+            if indexes_of_cluster.shape[0] == 1:
+                merged_skeletons.append(skeletons[indexes_of_cluster[0]])
+            else:
+                merged_skeletons.append(Skeleton.fusion(skeletons[indexes_of_cluster]))
+        return clusters, np.array(merged_skeletons)
+
+
+def test():
+    data = [
+        # Skeleton 1
+        [
+            [4, 4, 4], [], [], [4, 4, 4], [5, 5, 5], [5, 5, 5], []
+        ],
+        # Skeleton 2
+        [
+            [1, 1, 1], [], [1, 1, 1], [], [5, 5, 5], [5, 5, 5], []
+        ],
+        # Skeleton 3
+        [
+            [2, 2, 2], [], [2, 2, 2], [], [5, 5, 5], [5, 5, 5], []
+        ],
+        # Skeleton 3
+        [
+            [2, 2, 2], [], [2, 2, 2], [], [5, 5, 5], [5, 5, 5], []
+        ],
+        # Skeleton 4
+        [
+            [5, 5, 5], [5, 5, 5], [], [], [5, 5, 5], [5, 5, 5], [10, 10, 10]
+        ]
+    ]
+    skeletons_np = Skeleton.to_np(data)
+    clusters, fusion = SpatialFusion.run(skeletons_np)
+    print("Assigned clusters: ", clusters)
+    print("Fusion result: \n", fusion)
+
+
+if __name__ == '__main__':
+    test()
