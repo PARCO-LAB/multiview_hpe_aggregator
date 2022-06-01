@@ -29,11 +29,13 @@ JOINTS_FROM_INDEX = [
 
 
 class KafkaCommunication:
-    def __init__(self, topics, uri, port=9092, client_id="", username="", password="", publish_topic="", analysis=True):
+    def __init__(self, topics, uri, port=9092, client_id="", username="", password="", publish_topic="", analysis=True, protocol = 'SASL_PLAINTEXT',sasl_mechanism='SCRAM-SHA-512'):
         self.topics = topics
         self.publish_topic = publish_topic
         self.bootstrap_servers = [uri + ":" + str(port)]
-        self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, value_serializer=lambda x: dumps(x).encode("utf-8"))
+        print(sasl_mechanism,protocol, username, password)
+        #self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, value_serializer=lambda x: dumps(x).encode("utf-8"))
+        self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, security_protocol=protocol, sasl_mechanism=sasl_mechanism, sasl_plain_username=username, sasl_plain_password=password, value_serializer=lambda x: dumps(x).encode("utf-8"))
        
     def format_to_kafka(self,data):
         kafka_msg = {

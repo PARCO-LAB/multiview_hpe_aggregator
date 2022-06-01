@@ -94,9 +94,12 @@ def main():
             config["PUBLISH-COMMUNICATION"].getint("port"),
             config["PUBLISH-COMMUNICATION"]["clientid"],
             config["PUBLISH-COMMUNICATION"]["username"],
-            config["PUBLISH-COMMUNICATION"]["password"],
+            config["PUBLISH-COMMUNICATION"]["password"][1:-1],
             config["PUBLISH-COMMUNICATION"]["topic"] or "/aggregator",
-            config["GENERAL"].getboolean("debug")
+            config["GENERAL"].getboolean("debug"),
+            config["PUBLISH-COMMUNICATION"]["protocol"],
+            config["PUBLISH-COMMUNICATION"]["sasl_mechanism"]
+
         )
 
     # Init aggregator
