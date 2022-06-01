@@ -79,8 +79,9 @@ class MqttCommunication:
         m_decode = str(msg.payload)
         m_decode = m_decode[2: len(m_decode) - 1]
         m_in = json.loads(m_decode)
-
-        self.last_msg_timestamp = m_in[KEY_MESSAGE]
+        
+        if m_in and KEY_MESSAGE in m_in:
+            self.last_msg_timestamp = m_in[KEY_MESSAGE]
         if topic in self.topics:
             topic_idx = self.topics[topic]
             self.queues[topic_idx].append(m_in)
