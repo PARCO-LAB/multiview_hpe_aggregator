@@ -26,14 +26,15 @@ class MqttCommunication:
         self.mqttc.on_log = self.on_log
         self.mqttc.username_pw_set(username=username, password=password)
         self.mqttc.connect(uri, port)
-        self.mqttc.subscribe(topics)
+        if topics:
+            self.mqttc.subscribe(topics)
         self.publish_topic = publish_topic
 
         self.topics = {}
         self.prev_times = []
         self.queues = []
         self.received_pdus = []
-        for i, (t, _) in enumerate(topics):
+        for i, (t, _) in enumerate(topics or []):
             self.topics[t] = i
             self.prev_times.append(time_ns())
             self.queues.append([])
