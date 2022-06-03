@@ -125,7 +125,7 @@ class Skeleton:
                 f.append([np.nan] * kps.shape[1])
             else:
                 kps = Skeleton.remove_nan(kps)
-                if remove_outliers and kps.shape[0] not in [0, 1]:
+                if remove_outliers and kps.shape[0] not in [0]:
                     # pre = kps.copy()
                     kps = Coords.remove_outliers(kps, outlier_dist)
                     # if pre.shape[0] != kps.shape[0]:

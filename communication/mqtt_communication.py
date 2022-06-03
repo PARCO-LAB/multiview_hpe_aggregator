@@ -80,9 +80,11 @@ class MqttCommunication:
         m_decode = str(msg.payload)
         m_decode = m_decode[2: len(m_decode) - 1]
         m_in = json.loads(m_decode)
+        if not m_in or m_in is None or KEY_MESSAGE not in m_in or KEY_PUBLISH not in m_in: 
+            log.w("None received from topic {}".format(m_in))
+            return
         
-        if m_in and KEY_MESSAGE in m_in:
-            self.last_msg_timestamp = m_in[KEY_MESSAGE]
+        self.last_msg_timestamp = m_in[KEY_MESSAGE]
         if topic in self.topics:
             topic_idx = self.topics[topic]
             self.queues[topic_idx].append(m_in)
