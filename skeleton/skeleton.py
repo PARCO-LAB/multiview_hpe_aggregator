@@ -84,12 +84,12 @@ class Skeleton:
         return (~nan).sum(axis=-1)
 
     @staticmethod
-    def center(skeletons):
+    def center(skeletons, func=np.mean):
         if len(skeletons.shape) > 2:
-            means = [np.mean(Skeleton.remove_nan(skeleton_np), axis=0) for skeleton_np in skeletons]
+            means = [func(Skeleton.remove_nan(skeleton_np), axis=0) for skeleton_np in skeletons]
             return np.array(means)
         else:
-            mean = np.mean(Skeleton.remove_nan(skeletons), axis=0)
+            mean = func(Skeleton.remove_nan(skeletons), axis=0)
             return mean
 
     @staticmethod
@@ -103,22 +103,33 @@ class Skeleton:
         return np.mean(d)
 
     @staticmethod
-    def dist_center(skeletons):
-        o = Skeleton.center(skeletons)
+    def dist_center(skeletons, func=np.mean):
+        o = Skeleton.center(skeletons, func)
         o = np.repeat([o], skeletons.shape[-2], axis=-2)
         o = np.reshape(o, skeletons.shape)
         d = Skeleton.dist(skeletons, o)
         return d
 
     @staticmethod
-    def dist_center_mean(skeletons):
-        d = Skeleton.dist_center(skeletons)
+    def dist_center_mean(skeletons, func=np.mean):
+        d = Skeleton.dist_center(skeletons, func)
         d = d[~np.isnan(d)]
         return np.mean(d)
 
     @staticmethod
     def fusion(skeletons, func=np.median, remove_outliers=True, outlier_dist=0.50):
         f = []
+
+        # Remove outliers
+        # o = Skeleton.center(skeletons, func)
+        # o_mean = np.nanmean(o, axis=0)
+        # o_arr = np.repeat([o_mean], skeletons.shape[0], axis=0)
+        # o_arr = np.repeat([o_arr], skeletons.shape[-2], axis=-2)
+        # o_arr = np.reshape(o_arr, skeletons.shape)
+        # d = Skeleton.dist(skeletons, o_arr)
+        # mask = np.argwhere(d > 1.5)
+        # skeletons[mask[:, 0], mask[:, 1]] = np.array([np.nan] * skeletons.shape[-1])
+
         for kp_idx in range(skeletons.shape[1]):
             kps = skeletons[:, kp_idx, :]
             if kps.shape[0] == 0:
@@ -136,8 +147,10 @@ class Skeleton:
 
 
 def test():
-    from util import time_ns
-    from util.constant import KEY_SKELETON, KEY_MESSAGE, KEY_PUBLISH
+    import time
+    KEY_SKELETON = "continuousState"
+    KEY_MESSAGE = "timestamp"
+    KEY_PUBLISH = "timestamp_pub"
     data = {
         KEY_SKELETON: [
             # Skeleton 1
@@ -153,8 +166,8 @@ def test():
                 [1, 1, 1], [2, 2, 2], [], []
             ]
         ],
-        KEY_MESSAGE: time_ns(),
-        KEY_PUBLISH: time_ns() * 1e-6
+        KEY_MESSAGE: int(time.time() * 1e9),
+        KEY_PUBLISH: int(time.time() * 1e9) * 1e-6
     }
 
     skeletons_np = Skeleton.to_np(data[KEY_SKELETON])
@@ -175,6 +188,23 @@ def test():
     print("Mean distance center: ", Skeleton.dist_center_mean(skeletons_np[0]))
     print("Count valid kps: ", Skeleton.count_valid(skeletons_np[0]))
     print("Count valid kps: ", Skeleton.count_valid(skeletons_np))
+
+    s = skeletons_np.copy()
+    d = Skeleton.dist_center(s, np.median)
+    mask = np.argwhere(d > 1.5)
+    s[mask[:, 0], mask[:, 1]] = np.array([np.nan] * s.shape[-1])
+    print("Remove outliars: \n", s)
+
+    s = skeletons_np.copy()
+    o = Skeleton.center(s, np.median)
+    o_mean = np.nanmean(o, axis=0)
+    o_arr = np.repeat([o_mean], s.shape[0], axis=0)
+    o_arr = np.repeat([o_arr], s.shape[-2], axis=-2)
+    o_arr = np.reshape(o_arr, s.shape)
+    d = Skeleton.dist(s, o_arr)
+    mask = np.argwhere(d > 1.5)
+    s[mask[:, 0], mask[:, 1]] = np.array([np.nan] * s.shape[-1])
+    print("Remove outliars 2: \n", s)
 
 
 if __name__ == '__main__':

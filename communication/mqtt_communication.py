@@ -41,6 +41,7 @@ class MqttCommunication:
             self.received_pdus.append(0)
 
         self.last_msg_timestamp = -1
+        self.last_latency = -1
 
         self.analysis = analysis
         if self.analysis:
@@ -69,6 +70,9 @@ class MqttCommunication:
     def get_first_timestamps(self):
         return [q[0][KEY_MESSAGE] for q in self.queues if q and KEY_MESSAGE in q[0]]
 
+    def get_last_timestamps(self):
+        return [q[-1][KEY_MESSAGE] for q in self.queues if q and KEY_MESSAGE in q[-1]]
+
     def on_connect(self, mqttc, obj, flags, rc):
         log.d("on_connect: {}".format(rc))
 
@@ -91,6 +95,7 @@ class MqttCommunication:
             self.received_pdus[topic_idx] += 1
 
             latency = (t - self.prev_times[topic_idx]) * 1e-6
+            self.last_latency = latency
             fps = 1e9 / (t - (m_in[KEY_PUBLISH] * 1e6))
             log.i("on_message from topic {} - net_inter_latency: {} ms; net_fps: {};".format(topic, latency, fps))
             log.i("on_message from topic {} - timestamp: {} ms;".format(topic, m_in[KEY_MESSAGE]))

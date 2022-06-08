@@ -72,8 +72,16 @@ class Aggregator:
                         break
                     exit_i += 1
                 continue
-
-            curr_time = max(timestamps) + self.e + 1
+                
+            if self.debug:
+                curr_time = max(timestamps) + self.e + 1
+            else:
+                curr_times = self.subscriber.get_last_timestamps()
+                if len(curr_times) > 0:
+                    curr_time = min(curr_times)
+                else:
+                    curr_time = max(timestamps) + self.e + 1
+                self.step = self.subscriber.last_latency
 
             skeletons_np = Skeleton.to_np(skeletons)
             if self.single_person:
@@ -88,6 +96,8 @@ class Aggregator:
                 self.data.append(curr_data)
             if self.publisher:
                 log.d("Publish data in {}".format(self.publisher.publish_info()))
+                print(skeletons)
+                print(curr_data)
                 self.publisher.publish(curr_data)
 
             fps = 1e9 / (time_ns() - t)

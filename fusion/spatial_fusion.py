@@ -42,6 +42,11 @@ class SpatialFusion:
         skeletons_shape[-1] += 1  # with labels
         label_idx = skeletons_shape[-1] - 1
 
+        # Remove outliers
+        # d = Skeleton.dist_center(skeletons, np.median)
+        # mask = np.argwhere(d > 2.0)
+        # skeletons[mask[:, 0], mask[:, 1]] = np.array([np.nan] * skeletons.shape[-1])
+
         # Preprocessing
         data_preprocessed = SpatialFusion.feature_extraction(skeletons)
 
@@ -65,7 +70,7 @@ class SpatialFusion:
         else:
             raise ValueError("mode string not recognized")
 
-        # Remove outliers
+        # Remove outliers obtained from clustering
         outliers = skeletons[:, label_idx] == -1
         skeletons[outliers] = np.array([np.nan] * skeletons_shape[-1])
         skeletons = skeletons.reshape(skeletons_shape)

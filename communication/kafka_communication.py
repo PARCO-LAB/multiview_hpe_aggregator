@@ -33,21 +33,20 @@ class KafkaCommunication:
         self.topics = topics
         self.publish_topic = publish_topic
         self.bootstrap_servers = [uri + ":" + str(port)]
-        print(sasl_mechanism,protocol, username, password)
-        self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, value_serializer=lambda x: dumps(x).encode("utf-8"))
-        # self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, security_protocol=protocol, sasl_mechanism=sasl_mechanism, sasl_plain_username=username, sasl_plain_password=password, value_serializer=lambda x: dumps(x).encode("utf-8"))
+        # self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, value_serializer=lambda x: dumps(x).encode("utf-8"))
+        self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, security_protocol=protocol, sasl_mechanism=sasl_mechanism, sasl_plain_username=username, sasl_plain_password=password, value_serializer=lambda x: dumps(x).encode("utf-8"))
        
     def format_to_kafka(self,data):
         kafka_msg = {
             "timestamp" : data["timestamp"],
-            "body": [
+            "bodies": [
                 {
-                    "body_id": i, 
+                    "body_id": str(i), 
                     "event": [], 
                     "keypoints": 
                     {
-                        JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj[parts]))]
-                            if len(body_obj[parts]) == 3 else [{}]
+                        JOINTS_FROM_INDEX[parts]: dict(zip(["x", "y", "z"], body_obj[parts]))
+                            if len(body_obj[parts]) == 3 else dict(zip(["x", "y", "z"], [np.nan] * 3))
                             for parts in range(len(body_obj))
                     }
                 } for i, body_obj in enumerate(data["con"])
