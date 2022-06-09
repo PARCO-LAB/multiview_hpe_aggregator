@@ -5,6 +5,7 @@
 import time
 import os
 import json
+import numpy as np
 
 from skeleton import Skeleton
 from fusion import SpatialFusion, TemporalFusion
@@ -84,10 +85,11 @@ class Aggregator:
                 self.step = self.subscriber.last_latency
 
             skeletons_np = Skeleton.to_np(skeletons)
+            camera_positions = np.array(list(self.subscriber.camera_positions.values()))
             if self.single_person:
                 fusion = [Skeleton.fusion(skeletons_np).tolist()]
             else:
-                c, spatial_fusion = SpatialFusion.run(skeletons_np)
+                c, spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions)
                 temporal_fusion = self.fusion.run(spatial_fusion).get_history()
                 fusion = temporal_fusion
 
@@ -96,8 +98,8 @@ class Aggregator:
                 self.data.append(curr_data)
             if self.publisher:
                 log.d("Publish data in {}".format(self.publisher.publish_info()))
-                #print(skeletons)
-                #print(curr_data)
+                # print(skeletons)
+                # print(curr_data)
                 self.publisher.publish(curr_data)
 
             fps = 1e9 / (time_ns() - t)

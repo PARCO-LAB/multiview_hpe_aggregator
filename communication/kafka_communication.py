@@ -5,6 +5,7 @@
 import os
 from json import dumps
 from kafka import KafkaProducer
+import numpy as np
 
 JOINTS_FROM_INDEX = [
     "nose",

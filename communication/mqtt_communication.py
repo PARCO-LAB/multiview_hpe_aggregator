@@ -15,6 +15,13 @@ log = Log(__name__, enable_console=True, enable_file=False)
 FILE_STATS_NET_FPS = os.path.join(RESULTS_FOLDER, "network_fps.csv")
 FILE_STATS_NET_LATENCY = os.path.join(RESULTS_FOLDER, "network_latency.csv")
 
+KNOWN_CAMERA_POSITIONS = {
+    "befine/jetsonzed05": [6.95192622706614, -0.307240670798729, 3.12092876437291],
+    "befine/jetsonzed07": [0.15295255126497, -3.84592431248964, 2.95945473578165],
+    "befine/jetsonzed08": [4.54271195022572, -4.68008583158485, 3.18311133727264],
+    "befine/jetsonzed09": [8.42896079710467, -4.56405844269265, 3.09719037563036]
+}
+
 
 class MqttCommunication:
     def __init__(self, topics, uri, port=1883, client_id="", username="", password="", publish_topic="", analysis=True):
@@ -31,11 +38,14 @@ class MqttCommunication:
         self.publish_topic = publish_topic
 
         self.topics = {}
+        self.camera_positions = {}
         self.prev_times = []
         self.queues = []
         self.received_pdus = []
         for i, (t, _) in enumerate(topics or []):
             self.topics[t] = i
+            if t in KNOWN_CAMERA_POSITIONS:
+                self.camera_positions[t] = KNOWN_CAMERA_POSITIONS[t]
             self.prev_times.append(time_ns())
             self.queues.append([])
             self.received_pdus.append(0)

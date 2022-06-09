@@ -36,8 +36,32 @@ class SpatialFusion:
         return skeletons
 
     @staticmethod
-    def run(skeletons, mode="dbscan"):
+    def run(skeletons, cameras=None, mode="dbscan"):
         valid_kps_count = Skeleton.count_valid(skeletons)
+        skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] > 9]
+        if len(skeletons_valid) == 0:
+            return [], np.array([])
+        skeletons, valid_kps_count = zip(*skeletons_valid)
+        skeletons = np.array(skeletons)
+        
+
+        # Remove for shape
+        skeletons_within_shape = []
+        valid = []
+        for i, skeleton in enumerate(skeletons):
+            min_skeleton = np.min(Skeleton.remove_nan(skeleton), axis=0)
+            max_skeleton = np.max(Skeleton.remove_nan(skeleton), axis=0)
+            diagonal = Skeleton.dist(min_skeleton, max_skeleton)
+            if (diagonal < 2.7 and diagonal > 1.2):
+                skeletons_within_shape.append(skeleton)
+                valid.append(valid_kps_count[i])
+            else:
+                print("diagonal: ", diagonal)
+        if len(skeletons_within_shape) == 0:
+            return [], np.array([])
+        skeletons = np.array(skeletons_within_shape)
+        valid_kps_count = valid 
+
         skeletons_shape = list(skeletons.shape)
         skeletons_shape[-1] += 1  # with labels
         label_idx = skeletons_shape[-1] - 1
@@ -49,6 +73,7 @@ class SpatialFusion:
 
         # Preprocessing
         data_preprocessed = SpatialFusion.feature_extraction(skeletons)
+        # data_preprocessed = skeletons
 
         # Clustering
         if mode == "dbscan":
@@ -59,6 +84,8 @@ class SpatialFusion:
             eps = max(average_dist_center, 0.001)
             data_reshape = data_preprocessed.reshape((-1, data_preprocessed.shape[-1]))
             data = Skeleton.remove_nan(data_reshape)
+            if (data.shape[0] == 0):
+                return [], np.array([])
             db = DBSCAN(eps=eps, min_samples=min_samples).fit(data)
             labels = db.labels_
 
@@ -71,8 +98,9 @@ class SpatialFusion:
             raise ValueError("mode string not recognized")
 
         # Remove outliers obtained from clustering
-        outliers = skeletons[:, label_idx] == -1
-        skeletons[outliers] = np.array([np.nan] * skeletons_shape[-1])
+        # outliers = skeletons[:, label_idx] == -1
+        # skeletons[outliers] = np.array([np.nan] * skeletons_shape[-1])
+
         skeletons = skeletons.reshape(skeletons_shape)
         skeletons = np.delete(skeletons, label_idx, axis=-1)
 
@@ -90,12 +118,14 @@ class SpatialFusion:
             clusters = [0]
 
         merged_skeletons = []
-        for cluster in set([e for e in clusters if e != -1]):
+        for cluster in set([e for e in clusters]):
             indexes_of_cluster = np.argwhere(np.array(clusters) == cluster).flatten()
             if indexes_of_cluster.shape[0] == 1:
                 merged_skeletons.append(skeletons[indexes_of_cluster[0]])
             else:
-                merged_skeletons.append(Skeleton.fusion(skeletons[indexes_of_cluster]))
+                merged_skeletons.append(Skeleton.fusion(skeletons[indexes_of_cluster], cameras))
+        
+        # merged_skeletons = [s for s in merged_skeletons if s.shape[0] > 12]
         return clusters, np.array(merged_skeletons)
 
 

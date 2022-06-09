@@ -117,31 +117,35 @@ class Skeleton:
         return np.mean(d)
 
     @staticmethod
-    def fusion(skeletons, func=np.median, remove_outliers=True, outlier_dist=0.50):
+    def fusion(skeletons, topics, cameras=None, func=np.median, remove_outliers=True, outlier_dist=0.50):
         f = []
 
         # Remove outliers
-        # o = Skeleton.center(skeletons, func)
-        # o_mean = np.nanmean(o, axis=0)
-        # o_arr = np.repeat([o_mean], skeletons.shape[0], axis=0)
-        # o_arr = np.repeat([o_arr], skeletons.shape[-2], axis=-2)
-        # o_arr = np.reshape(o_arr, skeletons.shape)
-        # d = Skeleton.dist(skeletons, o_arr)
-        # mask = np.argwhere(d > 1.5)
-        # skeletons[mask[:, 0], mask[:, 1]] = np.array([np.nan] * skeletons.shape[-1])
+        o = Skeleton.center(skeletons, func)
+        o_mean = np.nanmean(o, axis=0)
+        o_arr = np.repeat([o_mean], skeletons.shape[0], axis=0)
+        o_arr = np.repeat([o_arr], skeletons.shape[-2], axis=-2)
+        o_arr = np.reshape(o_arr, skeletons.shape)
+        d = Skeleton.dist(skeletons, o_arr)
+        mask = np.argwhere(d > 1.5)
+        skeletons[mask[:, 0], mask[:, 1]] = np.array([np.nan] * skeletons.shape[-1])
 
         for kp_idx in range(skeletons.shape[1]):
             kps = skeletons[:, kp_idx, :]
             if kps.shape[0] == 0:
                 f.append([np.nan] * kps.shape[1])
+                continue
+            kps = Skeleton.remove_nan(kps)
+            if kps.shape[0] == 0:
+                f.append([np.nan] * kps.shape[1])
+                continue
+            if cameras is not None:
+                d = distance.cdist(kps, cameras, "euclidean")
+                d_argmin = np.unravel_index(np.argmin(d), d.shape)
+                f.append(kps[d_argmin[0]])
             else:
-                kps = Skeleton.remove_nan(kps)
-                if remove_outliers and kps.shape[0] not in [0]:
-                    # pre = kps.copy()
+                if remove_outliers and kps.shape[0] not in [0, 1]:
                     kps = Coords.remove_outliers(kps, outlier_dist)
-                    # if pre.shape[0] != kps.shape[0]:
-                    #     print("pre Coords.remove_outliers", pre)
-                    #     print("post Coords.remove_outliers", kps)
                 f.append(func(kps, axis=0))
         return np.array(f)
 
