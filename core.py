@@ -39,7 +39,7 @@ class Aggregator:
 
     def loop(self, simulate=True):
         while self.subscriber.last_msg_timestamp == -1:
-            pass
+            time.sleep(0.5)
         curr_time = self.subscriber.last_msg_timestamp
 
         exit_i = 0
@@ -96,8 +96,8 @@ class Aggregator:
                 self.data.append(curr_data)
             if self.publisher:
                 log.d("Publish data in {}".format(self.publisher.publish_info()))
-                print(skeletons)
-                print(curr_data)
+                #print(skeletons)
+                #print(curr_data)
                 self.publisher.publish(curr_data)
 
             fps = 1e9 / (time_ns() - t)

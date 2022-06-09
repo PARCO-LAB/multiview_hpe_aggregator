@@ -45,7 +45,7 @@ class KafkaCommunication:
                     "event": [], 
                     "keypoints": 
                     {
-                        JOINTS_FROM_INDEX[parts]: dict(zip(["x", "y", "z"], body_obj[parts]))
+                        JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj[parts]))]
                             if len(body_obj[parts]) == 3 else dict(zip(["x", "y", "z"], [np.nan] * 3))
                             for parts in range(len(body_obj))
                     }
