@@ -4,7 +4,8 @@
 
 import math
 import numpy as np
-from sklearn.cluster import DBSCAN
+from sklearn.cluster import DBSCAN, OPTICS, MeanShift, AffinityPropagation, AgglomerativeClustering
+import scipy.cluster.hierarchy as hcluster
 from sklearn.preprocessing import StandardScaler
 
 from skeleton import Skeleton
@@ -78,7 +79,7 @@ class SpatialFusion:
             # else:
             #     print("diagonal: ", diagonal)
 
-            if max_skeleton[0] - min_skeleton[0] < 2 and max_skeleton[1] - min_skeleton[1] < 2 and max_skeleton[2] - min_skeleton[2] < 3.0 and  max_skeleton[2] - min_skeleton[2] > 1.2 and max_skeleton[2] < 2.70 :
+            if max_skeleton[0] - min_skeleton[0] < 2 and max_skeleton[1] - min_skeleton[1] < 2 and max_skeleton[2] - min_skeleton[2] < 3.0 and max_skeleton[2] - min_skeleton[2] > 1.2 and max_skeleton[2] < 2.70:
                 skeletons_within_shape.append(skeleton)
                 valid.append(valid_kps_count[i])
             else:
@@ -101,28 +102,37 @@ class SpatialFusion:
         # Preprocessing
         data_preprocessed = SpatialFusion.feature_extraction(skeletons)
         # data_preprocessed = skeletons
+        average_kps_count = np.mean(valid_kps_count)
+        min_samples = max(int(average_kps_count / 2), 1)
+        #eps = max(average_dist_center, 0.75)
+        min_eps = 0.4
+        data_reshape = data_preprocessed.reshape((-1, data_preprocessed.shape[-1]))
+        data = Skeleton.remove_nan(data_reshape)
+        if (data.shape[0] == 0):
+            return [], np.array([])
 
         # Clustering
-        if mode == "dbscan":
-            average_kps_count = np.mean(valid_kps_count)
+        if mode == "dbscan":      
             average_dist_center = Skeleton.dist_center_mean(skeletons)
-
-            min_samples = max(int(average_kps_count / 2), 1)
-            eps = max(average_dist_center, 0.001)
-            data_reshape = data_preprocessed.reshape((-1, data_preprocessed.shape[-1]))
-            data = Skeleton.remove_nan(data_reshape)
-            if (data.shape[0] == 0):
-                return [], np.array([])
-            db = DBSCAN(eps=eps, min_samples=min_samples).fit(data)
-            labels = db.labels_
-
-            skeletons = skeletons.reshape((-1, skeletons.shape[-1]))
-            nan = np.isnan(skeletons).any(axis=-1)
-            skeletons = np.insert(skeletons, skeletons.shape[-1],
-                                  [np.nan] * data_reshape.shape[0], axis=-1)
-            skeletons[~nan, label_idx] = labels
+            cl = DBSCAN(eps=max(average_dist_center, 0.4), min_samples=min_samples).fit(data)
+        elif mode == 'optics':      
+            cl = OPTICS(eps = min_eps, min_samples=min_samples).fit(data)
+        elif mode == 'meanshift':
+            cl = MeanShift(bandwidth=2).fit(data)
+        elif mode == 'affinity':          
+            cl = AffinityPropagation().fit(data)     
+        elif mode == 'agglomerative':
+            cl = AgglomerativeClustering(distance_threshold=min_eps, n_clusters=None).fit(data)
         else:
             raise ValueError("mode string not recognized")
+        
+        labels = cl.labels_
+
+        skeletons = skeletons.reshape((-1, skeletons.shape[-1]))
+        nan = np.isnan(skeletons).any(axis=-1)
+        skeletons = np.insert(skeletons, skeletons.shape[-1],
+                                [np.nan] * data_reshape.shape[0], axis=-1)
+        skeletons[~nan, label_idx] = labels
 
         # Remove outliers obtained from clustering
         # outliers = skeletons[:, label_idx] == -1

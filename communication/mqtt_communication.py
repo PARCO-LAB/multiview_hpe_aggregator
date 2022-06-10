@@ -9,6 +9,7 @@ import paho.mqtt.client as mqtt
 from util import Log
 from util import time_ns
 from util.constant import *
+from skeleton import Skeleton
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
@@ -101,12 +102,23 @@ class MqttCommunication:
         self.last_msg_timestamp = m_in[KEY_MESSAGE]
         if topic in self.topics:
             topic_idx = self.topics[topic]
+
+            skeletons_np = Skeleton.to_np(self.get_skeletons([m_in]))
+            skeletons_filtered = []
+            for skeleton in skeletons_np:
+                center = Skeleton.center(skeleton)
+                dist = Skeleton.dist(center, KNOWN_CAMERA_POSITIONS[topic])
+
+                if dist < 6:
+                    skeletons_filtered.append(skeleton.tolist())
+            
+            m_in[KEY_SKELETON] = skeletons_filtered
             self.queues[topic_idx].append(m_in)
             self.received_pdus[topic_idx] += 1
 
             latency = (t - self.prev_times[topic_idx]) * 1e-6
             self.last_latency = latency
-            fps = 1e9 / (t - (m_in[KEY_PUBLISH] * 1e6))
+            fps = 1e9 / (t - (m_in[KEY_PUBLISH] * 1e6)) #?
             log.i("on_message from topic {} - net_inter_latency: {} ms; net_fps: {};".format(topic, latency, fps))
             log.i("on_message from topic {} - timestamp: {} ms;".format(topic, m_in[KEY_MESSAGE]))
             if self.analysis:
@@ -128,3 +140,11 @@ class MqttCommunication:
 
     def on_log(self, mqttc, obj, level, string):
         log.d("on_log: {}".format(string))
+
+
+    def get_skeletons(self, data):
+       
+        list_of_skeletons = [skeleton for i in data if KEY_SKELETON in i for skeleton in i[KEY_SKELETON]]
+        filtered_list_of_skeletons = [[coords if coords and None not in coords else [] for coords in skeleton]
+                                      for skeleton in list_of_skeletons if skeleton]
+        return filtered_list_of_skeletons

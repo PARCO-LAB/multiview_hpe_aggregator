@@ -89,7 +89,7 @@ class Aggregator:
             if self.single_person:
                 fusion = [Skeleton.fusion(skeletons_np).tolist()]
             else:
-                c, spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions)
+                c, spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions, mode='dbscan')
                 temporal_fusion = self.fusion.run(spatial_fusion).get_history()
                 fusion = temporal_fusion
 
@@ -111,7 +111,7 @@ class Aggregator:
             exit_i = 0
             if simulate: 
                 log.d("Sleep for {} ms".format(self.step)) 
-                time.sleep(self.step / 1000)
+                time.sleep(self.step / 1000) # ?
 
         if self.debug:
             with open(FILE_STATS_OUT_DATA, "w") as fd:
