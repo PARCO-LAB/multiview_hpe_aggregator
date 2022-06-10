@@ -99,7 +99,6 @@ class MqttCommunication:
             log.w("None received from topic {}".format(m_in))
             return
         
-        self.last_msg_timestamp = m_in[KEY_MESSAGE]
         if topic in self.topics:
             topic_idx = self.topics[topic]
 
@@ -109,7 +108,10 @@ class MqttCommunication:
                 center = Skeleton.center(skeleton)
                 dist = Skeleton.dist(center, KNOWN_CAMERA_POSITIONS[topic])
 
-                if dist < 6:
+                if dist < 6.0: # meters
+                    skeletons_filtered.append(skeleton.tolist())
+                
+                if dist < 8.0 and topic != "befine/jetsonzed07": # meters
                     skeletons_filtered.append(skeleton.tolist())
             
             m_in[KEY_SKELETON] = skeletons_filtered
@@ -118,10 +120,11 @@ class MqttCommunication:
 
             latency = (t - self.prev_times[topic_idx]) * 1e-6
             self.last_latency = latency
-            fps = 1e9 / (t - (m_in[KEY_PUBLISH] * 1e6)) #?
-            log.i("on_message from topic {} - net_inter_latency: {} ms; net_fps: {};".format(topic, latency, fps))
-            log.i("on_message from topic {} - timestamp: {} ms;".format(topic, m_in[KEY_MESSAGE]))
+            self.last_msg_timestamp = m_in[KEY_MESSAGE]
             if self.analysis:
+                fps = 1e9 / (t - (m_in[KEY_PUBLISH] * 1e6))
+                log.i("on_message from topic {} - net_inter_latency: {} ms; net_fps: {};".format(topic, latency, fps))
+                log.i("on_message from topic {} - timestamp: {} ms;".format(topic, m_in[KEY_MESSAGE]))
                 f = open(FILE_STATS_NET_LATENCY, "a")
                 f.write("{}\n".format(latency))
                 f.close()

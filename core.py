@@ -60,7 +60,7 @@ class Aggregator:
                 log.d("Found empty timestamps ({}) or empty skeletons ({})".format(timestamps, skeletons))
                 next_timestamps = self.subscriber.get_first_timestamps()
                 next_timestamps = [t for t in next_timestamps if t >= curr_time]
-                if next_timestamps:
+                if len(next_timestamps) > 0:
                     curr_time = min(next_timestamps) + self.e
                 else:
                     if simulate: 
@@ -111,7 +111,7 @@ class Aggregator:
             exit_i = 0
             if simulate: 
                 log.d("Sleep for {} ms".format(self.step)) 
-                time.sleep(self.step / 1000) # ?
+                time.sleep(self.step / 1000)
 
         if self.debug:
             with open(FILE_STATS_OUT_DATA, "w") as fd:

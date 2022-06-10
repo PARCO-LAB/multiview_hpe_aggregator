@@ -50,40 +50,30 @@ class SpatialFusion:
 
         return np.array(skeletons_clean)
 
-
     @staticmethod
     def run(skeletons, cameras=None, mode="dbscan"):
         skeletons = SpatialFusion.remove_infinity(skeletons)
         valid_kps_count = Skeleton.count_valid(skeletons)
-        skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] > 9]
-        if len(skeletons_valid) == 0:
-            return [], np.array([])
-        skeletons, valid_kps_count = zip(*skeletons_valid)
-        skeletons = np.array(skeletons)
 
-            
+        # Filter skeletons for kps amount. 
+        # skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] > 9]
+        # if len(skeletons_valid) == 0:
+        #     return [], np.array([])
+        # skeletons, valid_kps_count = zip(*skeletons_valid)
+        # skeletons = np.array(skeletons)
 
         # Remove for shape
         skeletons_within_shape = []
         valid = []
         for i, skeleton in enumerate(skeletons):
-            min_skeleton = np.min(Skeleton.remove_nan(skeleton), axis=0)
-            max_skeleton = np.max(Skeleton.remove_nan(skeleton), axis=0)
+            s = Skeleton.remove_nan(skeleton)
+            if skeleton.shape[0] > 0:
+                min_skeleton = np.min(s, axis=0)
+                max_skeleton = np.max(s, axis=0)
 
-
-            diagonal = Skeleton.dist(min_skeleton, max_skeleton)
-
-            # if (diagonal < 2.7 and diagonal > 1.2):
-            #     skeletons_within_shape.append(skeleton)
-            #     valid.append(valid_kps_count[i])
-            # else:
-            #     print("diagonal: ", diagonal)
-
-            if max_skeleton[0] - min_skeleton[0] < 2 and max_skeleton[1] - min_skeleton[1] < 2 and max_skeleton[2] - min_skeleton[2] < 3.0 and max_skeleton[2] - min_skeleton[2] > 1.2 and max_skeleton[2] < 2.70:
-                skeletons_within_shape.append(skeleton)
-                valid.append(valid_kps_count[i])
-            else:
-                print()
+                if max_skeleton[0] - min_skeleton[0] < 2.0 and max_skeleton[1] - min_skeleton[1] < 2.0 and max_skeleton[2] - min_skeleton[2] < 3.0 and max_skeleton[2] - min_skeleton[2] > 1.2 and max_skeleton[2] < 2.70:
+                    skeletons_within_shape.append(skeleton)
+                    valid.append(valid_kps_count[i])
 
         if len(skeletons_within_shape) == 0:
             return [], np.array([])
@@ -94,29 +84,28 @@ class SpatialFusion:
         skeletons_shape[-1] += 1  # with labels
         label_idx = skeletons_shape[-1] - 1
 
-        # Remove outliers
-        # d = Skeleton.dist_center(skeletons, np.median)
-        # mask = np.argwhere(d > 2.0)
-        # skeletons[mask[:, 0], mask[:, 1]] = np.array([np.nan] * skeletons.shape[-1])
+        # Remove outliers. 
+        d = Skeleton.dist_center(skeletons, np.median)
+        mask = np.argwhere(d > 1.5)
+        skeletons[mask[:, 0], mask[:, 1]] = np.array([np.nan] * skeletons.shape[-1])
 
         # Preprocessing
         data_preprocessed = SpatialFusion.feature_extraction(skeletons)
         # data_preprocessed = skeletons
-        average_kps_count = np.mean(valid_kps_count)
-        min_samples = max(int(average_kps_count / 2), 1)
-        #eps = max(average_dist_center, 0.75)
-        min_eps = 0.4
         data_reshape = data_preprocessed.reshape((-1, data_preprocessed.shape[-1]))
         data = Skeleton.remove_nan(data_reshape)
         if (data.shape[0] == 0):
             return [], np.array([])
 
         # Clustering
+        average_kps_count = np.mean(valid_kps_count)
+        min_samples = max(int(average_kps_count / 2), 1)
+        min_eps = 0.4
         if mode == "dbscan":      
             average_dist_center = Skeleton.dist_center_mean(skeletons)
-            cl = DBSCAN(eps=max(average_dist_center, 0.4), min_samples=min_samples).fit(data)
-        elif mode == 'optics':      
-            cl = OPTICS(eps = min_eps, min_samples=min_samples).fit(data)
+            cl = DBSCAN(eps=max(average_dist_center, min_eps), min_samples=min_samples).fit(data)
+        elif mode == 'optics':
+            cl = OPTICS(eps=min_eps, min_samples=min_samples).fit(data)
         elif mode == 'meanshift':
             cl = MeanShift(bandwidth=2).fit(data)
         elif mode == 'affinity':          
@@ -131,7 +120,7 @@ class SpatialFusion:
         skeletons = skeletons.reshape((-1, skeletons.shape[-1]))
         nan = np.isnan(skeletons).any(axis=-1)
         skeletons = np.insert(skeletons, skeletons.shape[-1],
-                                [np.nan] * data_reshape.shape[0], axis=-1)
+                              [np.nan] * data_reshape.shape[0], axis=-1)
         skeletons[~nan, label_idx] = labels
 
         # Remove outliers obtained from clustering
@@ -155,6 +144,7 @@ class SpatialFusion:
             clusters = [0]
 
         merged_skeletons = []
+        # for cluster in set([e for e in clusters if e != -1]): # Remove skeleton outliar from clustering
         for cluster in set([e for e in clusters]):
             indexes_of_cluster = np.argwhere(np.array(clusters) == cluster).flatten()
             if indexes_of_cluster.shape[0] == 1:
@@ -162,7 +152,6 @@ class SpatialFusion:
             else:
                 merged_skeletons.append(Skeleton.fusion(skeletons[indexes_of_cluster], cameras))
         
-        # merged_skeletons = [s for s in merged_skeletons if s.shape[0] > 12]
         return clusters, np.array(merged_skeletons)
 
 

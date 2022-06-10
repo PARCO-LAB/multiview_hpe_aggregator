@@ -120,7 +120,7 @@ class Skeleton:
     def fusion(skeletons, topics, cameras=None, func=np.median, remove_outliers=True, outlier_dist=0.50):
         f = []
 
-        # Remove outliers
+        # Remove outliers respect to the centers of the whole set of points of the skeletons to fuse.
         o = Skeleton.center(skeletons, func)
         o_mean = np.nanmean(o, axis=0)
         o_arr = np.repeat([o_mean], skeletons.shape[0], axis=0)
@@ -139,7 +139,7 @@ class Skeleton:
             if kps.shape[0] == 0:
                 f.append([np.nan] * kps.shape[1])
                 continue
-            if cameras is not None:
+            if cameras is not None: # Test
                 d = distance.cdist(kps, cameras, "euclidean")
                 d_argmin = np.unravel_index(np.argmin(d), d.shape)
                 f.append(kps[d_argmin[0]])
