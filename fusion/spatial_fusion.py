@@ -36,14 +36,31 @@ class SpatialFusion:
         return skeletons
 
     @staticmethod
+    def remove_infinity(skeletons):
+        skeletons_clean = []
+        for i, skeleton in enumerate(skeletons):
+            skeleton_clean = []
+            for joint in skeleton:
+                if np.any(joint > 300.0):
+                    skeleton_clean.append([np.nan]*3)
+                else:
+                    skeleton_clean.append(joint)
+            skeletons_clean.append(skeleton_clean)
+
+        return np.array(skeletons_clean)
+
+
+    @staticmethod
     def run(skeletons, cameras=None, mode="dbscan"):
+        skeletons = SpatialFusion.remove_infinity(skeletons)
         valid_kps_count = Skeleton.count_valid(skeletons)
         skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] > 9]
         if len(skeletons_valid) == 0:
             return [], np.array([])
         skeletons, valid_kps_count = zip(*skeletons_valid)
         skeletons = np.array(skeletons)
-        
+
+            
 
         # Remove for shape
         skeletons_within_shape = []
@@ -51,12 +68,22 @@ class SpatialFusion:
         for i, skeleton in enumerate(skeletons):
             min_skeleton = np.min(Skeleton.remove_nan(skeleton), axis=0)
             max_skeleton = np.max(Skeleton.remove_nan(skeleton), axis=0)
+
+
             diagonal = Skeleton.dist(min_skeleton, max_skeleton)
-            if (diagonal < 2.7 and diagonal > 1.2):
+
+            # if (diagonal < 2.7 and diagonal > 1.2):
+            #     skeletons_within_shape.append(skeleton)
+            #     valid.append(valid_kps_count[i])
+            # else:
+            #     print("diagonal: ", diagonal)
+
+            if max_skeleton[0] - min_skeleton[0] < 2 and max_skeleton[1] - min_skeleton[1] < 2 and max_skeleton[2] - min_skeleton[2] < 3.0 and  max_skeleton[2] - min_skeleton[2] > 1.2 and max_skeleton[2] < 2.70 :
                 skeletons_within_shape.append(skeleton)
                 valid.append(valid_kps_count[i])
             else:
-                print("diagonal: ", diagonal)
+                print()
+
         if len(skeletons_within_shape) == 0:
             return [], np.array([])
         skeletons = np.array(skeletons_within_shape)
