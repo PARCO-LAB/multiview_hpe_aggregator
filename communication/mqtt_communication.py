@@ -103,6 +103,7 @@ class MqttCommunication:
             topic_idx = self.topics[topic]
 
             skeletons_np = Skeleton.to_np(self.get_skeletons([m_in]))
+
             skeletons_filtered = []
             for skeleton in skeletons_np:
                 center = Skeleton.center(skeleton)
@@ -111,7 +112,7 @@ class MqttCommunication:
                 if dist < 6.0: # meters
                     skeletons_filtered.append(skeleton.tolist())
                 
-                if dist < 8.0 and topic != "befine/jetsonzed07": # meters
+                elif dist < 8.0 and topic != "befine/jetsonzed07": # meters
                     skeletons_filtered.append(skeleton.tolist())
             
             m_in[KEY_SKELETON] = skeletons_filtered

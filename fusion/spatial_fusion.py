@@ -71,7 +71,7 @@ class SpatialFusion:
                 min_skeleton = np.min(s, axis=0)
                 max_skeleton = np.max(s, axis=0)
 
-                if max_skeleton[0] - min_skeleton[0] < 2.0 and max_skeleton[1] - min_skeleton[1] < 2.0 and max_skeleton[2] - min_skeleton[2] < 3.0 and max_skeleton[2] - min_skeleton[2] > 1.2 and max_skeleton[2] < 2.70:
+                if max_skeleton[0] - min_skeleton[0] < 2.0 and max_skeleton[1] - min_skeleton[1] < 2.0 and max_skeleton[2] - min_skeleton[2] < 3.0 and max_skeleton[2] - min_skeleton[2] > 0.7 and max_skeleton[2] < 2.70:
                     skeletons_within_shape.append(skeleton)
                     valid.append(valid_kps_count[i])
 
