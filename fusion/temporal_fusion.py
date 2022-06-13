@@ -53,7 +53,8 @@ class TemporalFusion:
             raise ValueError("mode string not recognized")
 
     def get_history(self):
-        return [self.history[k].tolist() for k in self.history] if self.history else []
+        return [{"keypoints": self.history[body_id].tolist(), "body_id": body_id} 
+            for body_id in self.history] if self.history else []
 
 
 def test():

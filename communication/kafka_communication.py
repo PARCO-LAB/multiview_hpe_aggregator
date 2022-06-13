@@ -42,15 +42,15 @@ class KafkaCommunication:
             "timestamp" : data["timestamp"],
             "bodies": [
                 {
-                    "body_id": str(i), 
+                    "body_id": str(body_obj["body_id"]), 
                     "event": [], 
                     "keypoints": 
                     {
-                        JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj[parts]))]
-                            if len(body_obj[parts]) == 3 else dict(zip(["x", "y", "z"], [np.nan] * 3))
-                            for parts in range(len(body_obj))
+                        JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj["keypoints"][parts]))]
+                            if len(body_obj["keypoints"][parts]) == 3 else dict(zip(["x", "y", "z"], [np.nan] * 3))
+                            for parts in range(len(body_obj["keypoints"]))
                     }
-                } for i, body_obj in enumerate(data["con"])
+                } for body_obj in data["con"]
             ]
         }
 
