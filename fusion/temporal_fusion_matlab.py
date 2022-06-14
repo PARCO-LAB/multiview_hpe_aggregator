@@ -80,7 +80,7 @@ class TemporalFusion:
             # t.centroid = predictedCentroid
 
     # variant of linear sum assignment
-    def assignDetectionsToTracks(cost, costOfNonAssignment):
+    def assignDetectionsToTracks(self, cost, costOfNonAssignment):
         # pad the matrix to get the "non-assignment metric"
         rows = cost.shape[0]
         cols = cost.shape[1]
@@ -110,7 +110,7 @@ class TemporalFusion:
         nDetections = len(centroids)
         
         # Compute the cost of assigning each detection to each track.
-        cost = np.array(shape=(nTracks, nDetections))
+        cost = np.array((nTracks, nDetections))
         for i in range(nTracks):
             for j in range(nDetections):
                 # cost[i][j] = distance(self.tracks[i].centroid, self.centroids[j])
@@ -118,7 +118,7 @@ class TemporalFusion:
         
         # Solve the assignment problem.
         costOfNonAssignment = 20
-        [assignments, unassignedTracks, unassignedDetections] = self.assignDetectionsToTracks(cost, costOfNonAssignment)
+        assignments, unassignedTracks, unassignedDetections = self.assignDetectionsToTracks(cost, costOfNonAssignment)
         return (assignments, unassignedTracks, unassignedDetections)
     
     def updateAssignedTracks(self, centroids, assignments, skeletons):

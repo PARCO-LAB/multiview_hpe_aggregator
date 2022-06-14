@@ -63,9 +63,10 @@ class Aggregator:
                 if len(next_timestamps) > 0:
                     curr_time = min(next_timestamps) + self.e
                 else:
-                    if simulate: 
-                        log.d("Sleep for {} ms".format(self.step)) 
-                        time.sleep(self.step / 1000.0)
+                    if simulate:
+                        time_to_sleep = max(5, self.step - ((time_ns() - t) * 1e-6))
+                        log.d("Sleep for {} ms".format(time_to_sleep))
+                        time.sleep(time_to_sleep / 1000.0)
                 
                 if self.debug:
                     if exit_i > int(10 * 1000 / self.step):
@@ -109,9 +110,10 @@ class Aggregator:
                 f.write("{}\n".format(fps))
                 f.close()
             exit_i = 0
-            if simulate: 
-                log.d("Sleep for {} ms".format(self.step)) 
-                time.sleep(self.step / 1000)
+            if simulate:
+                time_to_sleep = max(5, self.step - ((time_ns() - t) * 1e-6))
+                log.d("Sleep for {} ms".format(time_to_sleep))
+                time.sleep(time_to_sleep / 1000.0)
 
         if self.debug:
             with open(FILE_STATS_OUT_DATA, "w") as fd:
