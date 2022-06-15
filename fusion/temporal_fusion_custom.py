@@ -8,7 +8,7 @@ from scipy.optimize import linear_sum_assignment
 
 from skeleton import Skeleton
 
-MAX_QUEUE_SIZE = 10
+MAX_QUEUE_SIZE = 15
 COUNT_INVALID = 4
 
 
@@ -39,7 +39,8 @@ class TemporalFusion:
     def get_skeleton_history_map(self, skeletons):
         map_list = []
         body_ids = list(self.history.keys())
-        print(self.history)
+        new_id = self.get_available_id()
+        new_body_ids = []
         for t in range(self.queue_size()):
             history_i = {body_id: self.history[body_id][t] for body_id in self.history
                          if self.history[body_id][t] is not None}
@@ -63,13 +64,36 @@ class TemporalFusion:
 
             # Manage addition
             idxs_to_add = set(range(skeletons.shape[0])).difference(set(update_idx))
-            for idx in idxs_to_add:
-                new_body_id = "h" + str(self.get_available_id())
+            for i, idx in enumerate(idxs_to_add):
+                new_body_id = "h" + str(new_id + i)
                 current_map[idx] = new_body_id
                 body_ids.append(new_body_id)
+                new_body_ids.append(new_body_id)
             map_list.append(current_map)
 
+        body_ids = list(set(body_ids))
+        new_body_ids = list(set(new_body_ids))
+
         body_ids_for_skeleton_idx = [[m[s_idx] for m in map_list if s_idx in m] for s_idx in range(len(skeletons))]
+        new_body_ids_for_skeleton_idx = []
+        for b_ids_s_i in body_ids_for_skeleton_idx:
+            contains_new_body_id = False
+            for b_i in b_ids_s_i:
+                if b_i in new_body_ids:
+                    contains_new_body_id = True
+            
+            if contains_new_body_id:
+                b_ids = set(b_ids_s_i).difference(set(new_body_ids))
+                if len(b_ids) > 0:
+                    b_ids = list(b_ids)
+                    b_id = max(b_ids, key=b_ids.count)
+                    new_body_ids_for_skeleton_idx.append([b_id] * len(b_ids_s_i))
+                else: 
+                    new_body_ids_for_skeleton_idx.append(b_ids_s_i)
+            else: 
+                new_body_ids_for_skeleton_idx.append(b_ids_s_i)
+        body_ids_for_skeleton_idx = new_body_ids_for_skeleton_idx
+                
         body_ids_skeleton_idx_cost_matrix = [[-body_ids_of_skeleton.count(body_id) for body_id in body_ids] for body_ids_of_skeleton in body_ids_for_skeleton_idx]
         row_ind, col_ind = linear_sum_assignment(body_ids_skeleton_idx_cost_matrix)
         # body_id_for_skeleton = [""] * row_ind.shape[0]
@@ -89,6 +113,11 @@ class TemporalFusion:
             return self
         if mode == "linear_sum_assign":
             if skeletons.shape[0] == 0:
+                body_ids_to_none = set(self.history.keys())
+                for body_id in body_ids_to_none:
+                    if self.queue_size() >= MAX_QUEUE_SIZE:
+                        self.history[body_id].pop(0)
+                    self.history[body_id].append(None)
                 return self
             skeleton_map = self.get_skeleton_history_map(skeletons)
 
@@ -111,6 +140,7 @@ class TemporalFusion:
 
             # Manage delete
             if self.queue_size() >= MAX_QUEUE_SIZE:
+                body_id_to_remove = []
                 for body_id in self.history:
                     
                     # Check None in all elements.
@@ -120,6 +150,10 @@ class TemporalFusion:
                             all_none = False 
 
                     if all_none: 
+                        body_id_to_remove.append(body_id)
+                
+                if len(body_id_to_remove) > 0:
+                    for body_id in body_id_to_remove:
                         self.history.pop(body_id, None)
 
             return self
@@ -137,12 +171,13 @@ class TemporalFusion:
 
         data = [
             {
-                "keypoints": [self.history[body_id][t] for t in range(self.queue_size()) if self.history[body_id][t] is not None],
+                #"keypoints": [self.history[body_id][t] for t in range(self.queue_size()) if self.history[body_id][t] is not None],
+                "keypoints": np.array(self.history[body_id][-1]) if self.history[body_id][-1] is not None else [],
                 "body_id": body_id
             } for body_id in body_ids_to_take if body_id in self.history
         ]
-        for e in data:
-            e["keypoints"] = np.nanmedian(np.array(e["keypoints"]), axis=0).tolist() if len(e["keypoints"]) > 0 else []
+        # for e in data:
+        #     e["keypoints"] = np.array(e["keypoints"][-1]).tolist() if len(e["keypoints"]) > 0 else []
         return data
 
 def test():

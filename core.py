@@ -6,6 +6,7 @@ import time
 import os
 import json
 import numpy as np
+import logging
 
 from skeleton import Skeleton
 from fusion import SpatialFusion, TemporalFusion
@@ -24,7 +25,7 @@ if not os.path.exists(RESULTS_FOLDER):
 
 
 class Aggregator:
-    def __init__(self, subscriber, step=None, window=None, single_person=False, publisher=None, debug=True):
+    def __init__(self, subscriber, step=None, window=None, single_person=False, publisher=None, debug=True, log_lvl=logging.DEBUG):
         self.subscriber = subscriber
         self.publisher = publisher
         self.step = step or 60.0
@@ -37,6 +38,8 @@ class Aggregator:
 
         if self.debug:
             open(FILE_STATS_OUT_FPS, "w").close()
+
+        log.set_level(log_lvl)
 
     def loop(self, simulate=True):
         while self.subscriber.last_msg_timestamp == -1:
@@ -58,6 +61,11 @@ class Aggregator:
             # Manage empty skeletons
             if not timestamps or not skeletons:
                 log.d("Found empty timestamps ({}) or empty skeletons ({})".format(timestamps, skeletons))
+                curr_data = {KEY_MESSAGE: curr_time, "con": [], "frame_ids": frame_ids}
+                if self.publisher:
+                    log.d("Publish data in {}".format(self.publisher.publish_info()))
+                    self.publisher.publish(curr_data)
+
                 next_timestamps = self.subscriber.get_first_timestamps()
                 next_timestamps = [t for t in next_timestamps if t >= curr_time]
                 if len(next_timestamps) > 0:
