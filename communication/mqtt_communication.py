@@ -5,6 +5,7 @@
 import os
 import json
 import paho.mqtt.client as mqtt
+import logging
 
 from util import Log
 from util import time_ns
@@ -25,7 +26,7 @@ KNOWN_CAMERA_POSITIONS = {
 
 
 class MqttCommunication:
-    def __init__(self, topics, uri, port=1883, client_id="", username="", password="", publish_topic="", analysis=True):
+    def __init__(self, topics, uri, port=1883, client_id="", username="", password="", publish_topic="", analysis=True, log_lvl=logging.DEBUG):
         self.mqttc = mqtt.Client(client_id)
         self.mqttc.on_message = self.on_message
         self.mqttc.on_connect = self.on_connect
@@ -58,6 +59,8 @@ class MqttCommunication:
         if self.analysis:
             open(FILE_STATS_NET_LATENCY, "w").close()
             open(FILE_STATS_NET_FPS, "w").close()
+
+        log.set_level(log_lvl)
 
     def publish(self, msg):
         _ = self.mqttc.publish(self.publish_topic, json.dumps(msg))

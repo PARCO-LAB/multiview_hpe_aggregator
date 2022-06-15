@@ -83,7 +83,7 @@ def main():
         config["SUBSCRIBE-COMMUNICATION"]["username"],
         config["SUBSCRIBE-COMMUNICATION"]["password"],
         None,
-        config["GENERAL"].getboolean("debug")
+        config["GENERAL"].getboolean("debug"), log_lvl
     )
 
     publisher = None
@@ -96,7 +96,7 @@ def main():
             config["PUBLISH-COMMUNICATION"]["username"],
             config["PUBLISH-COMMUNICATION"]["password"][1:-1],
             config["PUBLISH-COMMUNICATION"]["topic"] or "/aggregator",
-            config["GENERAL"].getboolean("debug"),
+            config["GENERAL"].getboolean("debug"), log_lvl,
             config["PUBLISH-COMMUNICATION"]["protocol"],
             config["PUBLISH-COMMUNICATION"]["sasl_mechanism"]
 
@@ -109,7 +109,7 @@ def main():
         config["GENERAL"].getfloat("window") if config["GENERAL"]["window"] else None,
         False,
         publisher,
-        config["GENERAL"].getboolean("debug")
+        config["GENERAL"].getboolean("debug"), log_lvl
     )
 
     # Run the system

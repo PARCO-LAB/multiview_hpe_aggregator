@@ -66,9 +66,19 @@ class Track():
 class TemporalFusion:
     def __init__(self):
         self.history = None
-        self.next_id_track = 1
         self.tracks = []
         self.centroids = []
+
+    def get_used_ids(self):
+        return [int(e.id[1:]) for e in self.tracks]
+
+    def get_available_id(self):
+        used_ids = self.get_used_ids()
+        i = 0
+        while True:
+            if i not in used_ids:
+                return i
+            i += 1
 
     def predictNewLocationsOfTracks(self):
         for t in self.tracks:
@@ -185,12 +195,10 @@ class TemporalFusion:
     def createNewTracks(self, centroids, unassignedDetections, skeletons):
         for i in range(len(unassignedDetections)):
             centroid = centroids[i]
-            newTrack = Track(self.next_id_track, centroid)
+            newTrack = Track(self.get_available_id(), centroid)
             # TODO update history skeleton
             newTrack.skeleton_history.append(skeletons[i])
             self.tracks.append(newTrack)
-            # Increment the next id.
-            self.next_id_track = self.next_id_track + 1
 
     def run(self, skeletons, mode="linear_sum_assign"):
         skeletons = Skeleton.remove_empty(skeletons)

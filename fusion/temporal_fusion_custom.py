@@ -39,7 +39,6 @@ class TemporalFusion:
     def get_skeleton_history_map(self, skeletons):
         map_list = []
         body_ids = list(self.history.keys())
-        print(self.history)
         new_id = self.get_available_id()
         new_body_ids = []
         for t in range(self.queue_size()):
