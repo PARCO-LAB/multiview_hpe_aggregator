@@ -38,20 +38,40 @@ class KafkaCommunication:
         self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, security_protocol=protocol, sasl_mechanism=sasl_mechanism, sasl_plain_username=username, sasl_plain_password=password, value_serializer=lambda x: dumps(x).encode("utf-8"))
        
     def format_to_kafka(self,data):
-        kafka_msg = {
-            "timestamp" : data["timestamp"],
-            "bodies": [
-                {
-                    "body_id": str(body_obj["body_id"]), 
-                    "event": [], 
-                    "keypoints": 
+
+        if False:
+
+            kafka_msg = {
+                "timestamp" : data["timestamp"],
+                "bodies": [
                     {
-                        JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj["keypoints"][parts]))]
-                            for parts in range(len(body_obj["keypoints"])) if len(body_obj["keypoints"][parts]) == 3
-                    }
-                } for body_obj in data["con"]
-            ]
-        }
+                        "body_id": str(body_obj["body_id"]), 
+                        "event": [], 
+                        "keypoints": 
+                        {
+                            JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj["keypoints"][parts]))] 
+                                for parts in range(len(body_obj["keypoints"])) if len(body_obj["keypoints"][parts]) == 3 and not np.isnan(body_obj["keypoints"][parts]).all()
+                        }
+                    } for body_obj in data["con"]
+                ]
+            }
+        
+        else:
+            kafka_msg = {
+                "timestamp" : data["timestamp"],
+                "bodies": [
+                    {
+                        "body_id": str(body_obj["body_id"]), 
+                        "event": [], 
+                        "keypoints": 
+                        {
+                            JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj["keypoints"][parts]))] 
+                                for parts in range(len(body_obj["keypoints"])) if len(body_obj["keypoints"][parts]) == 3 
+                        }
+                    } for body_obj in data["con"]
+                ]
+            }
+
 
         # kafka_msg = {"timestamp" : data["timestamp"]}
         # kafka_msg["body"] = []
