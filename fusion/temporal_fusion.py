@@ -8,43 +8,141 @@ from scipy.optimize import linear_sum_assignment
 
 from skeleton import Skeleton
 
+MAX_QUEUE_SIZE = 15
+COUNT_INVALID = 6
+
 
 class TemporalFusion:
+
     def __init__(self):
         self.history = None
+
+    def get_used_ids(self):
+        return [int(e[1:]) for e in self.history]
+
+    def get_available_id(self):
+        used_ids = self.get_used_ids()
+        i = 0
+        while True:
+            if i not in used_ids:
+                return i
+            i += 1
+
+    def normalize_history(self):
+        if self.history is None or self.history == {}:
+            return
+        
+        i = 0
+        new_history = {}
+        for body_id in self.history:
+            new_history["h" + str(i)] = self.history[body_id]
+        self.history = new_history
+
+    def queue_size(self):
+        if self.history is None:
+            return 0
+        sizes = [len(self.history[e]) for e in self.history]
+        if len(sizes) == 0:
+            return 0
+        return min(sizes)
+
+    def get_skeleton_history_map(self, skeletons):
+        map_list = []
+        body_ids = list(self.history.keys())
+        print(self.history)
+        new_id = self.get_available_id()
+        for t in range(self.queue_size()):
+            history_i = {body_id: self.history[body_id][t] for body_id in self.history
+                         if self.history[body_id][t] is not None}
+            if len(history_i) == 0:
+                continue
+            history = np.array(list(history_i.values()))
+            idx_to_name = dict(zip(range(history.shape[0]), history_i.keys()))
+            history_centers = Skeleton.center(history)
+
+            skeleton_centers = Skeleton.center(skeletons)
+            cost_matrix = distance_matrix(skeleton_centers, history_centers)
+            row_ind, col_ind = linear_sum_assignment(cost_matrix)
+
+            # Manage update
+            current_map = {}
+            update_idx = []
+            for i in range(row_ind.shape[0]):
+                if cost_matrix[row_ind[i], col_ind[i]] <= 0.6:
+                   current_map[row_ind[i]] = idx_to_name[col_ind[i]]
+                   update_idx.append(row_ind[i])
+
+            # Manage addition
+            idxs_to_add = set(range(skeletons.shape[0])).difference(set(update_idx))
+            for i, idx in enumerate(idxs_to_add):
+                new_body_id = "h" + str(new_id)
+                current_map[idx] = new_body_id
+                body_ids.append(new_body_id)
+            map_list.append(current_map)
+
+        body_ids_for_skeleton_idx = [[m[s_idx] for m in map_list if s_idx in m] for s_idx in range(len(skeletons))]
+        body_ids_skeleton_idx_cost_matrix = [[-body_ids_of_skeleton.count(body_id) for body_id in body_ids] for body_ids_of_skeleton in body_ids_for_skeleton_idx]
+        row_ind, col_ind = linear_sum_assignment(body_ids_skeleton_idx_cost_matrix)
+        # body_id_for_skeleton = [""] * row_ind.shape[0]
+
+        merged_map = {}
+        for i in range(row_ind.shape[0]):
+            merged_map[row_ind[i]] = body_ids[col_ind[i]]
+
+        return merged_map
 
     def run(self, skeletons, mode="linear_sum_assign"):
         skeletons = Skeleton.remove_empty(skeletons)
         if np.isnan(skeletons).all() or len(skeletons) == 0:
             return self
-        if self.history is None:
-            self.history = {"h" + str(i): e for i, e in enumerate(skeletons)}
+        if self.history is None or self.history == {}:
+            self.history = {"h" + str(i): [e] for i, e in enumerate(skeletons)}
             return self
         if mode == "linear_sum_assign":
-            history = np.array(list(self.history.values()))
-            idx_to_name = dict(zip(range(history.shape[0]), self.history.keys()))
-            history_centers = Skeleton.center(history)
-            
-            skeleton_centers = Skeleton.center(skeletons)
-            cost_matrix = distance_matrix(skeleton_centers, history_centers)
-            row_ind, col_ind = linear_sum_assignment(cost_matrix)
-           
-            
+            if skeletons.shape[0] == 0:
+                body_ids_to_none = set(self.history.keys())
+                for body_id in body_ids_to_none:
+                    if self.queue_size() >= MAX_QUEUE_SIZE:
+                        self.history[body_id].pop(0)
+                    self.history[body_id].append(None)
+                return self
+            skeleton_map = self.get_skeleton_history_map(skeletons)
+
+            curr_body_ids = list(skeleton_map.values())
 
             # Manage update
-            for i in range(row_ind.shape[0]):
-                self.history[idx_to_name[col_ind[i]]] = skeletons[row_ind[i]]
+            for s_idx in skeleton_map:
+                if skeleton_map[s_idx] not in list(self.history.keys()):
+                    self.history[skeleton_map[s_idx]] = [None] * self.queue_size()
+                if self.queue_size() >= MAX_QUEUE_SIZE:
+                    self.history[skeleton_map[s_idx]].pop(0)
+                self.history[skeleton_map[s_idx]].append(skeletons[s_idx])
+
+            # Manage not tracked
+            body_ids_to_none = set(self.history.keys()).difference(set(curr_body_ids)).copy()
+            for body_id in body_ids_to_none:
+                if self.queue_size() >= MAX_QUEUE_SIZE:
+                    self.history[body_id].pop(0)
+                self.history[body_id].append(None)
 
             # Manage delete
-            keys_to_delete = set(range(len(self.history))).difference(set(col_ind))
-            for i in keys_to_delete:
-                self.history.pop(idx_to_name[i], None)
+            if self.queue_size() >= MAX_QUEUE_SIZE:
+                body_id_to_remove = []
+                for body_id in self.history:
+                    
+                    # Check None in all elements.
+                    all_none = True
+                    for e in self.history[body_id]:
+                        if e is not None:
+                            all_none = False 
 
-            # Manage addition
-            idxs_to_add = set(range(skeletons.shape[0])).difference(set(row_ind))
-            for i in idxs_to_add:
-                new_key = "h" + str(int(list(self.history.keys())[-1][1:]) + 1)
-                self.history[new_key] = skeletons[i]
+                    if all_none: 
+                        body_id_to_remove.append(body_id)
+                
+                if len(body_id_to_remove) > 0:
+                    for body_id in body_id_to_remove:
+                        self.history.pop(body_id, None)
+                    self.normalize_history()
 
             return self
         elif mode == "argmin":
@@ -53,9 +151,21 @@ class TemporalFusion:
             raise ValueError("mode string not recognized")
 
     def get_history(self):
-        return [{"keypoints": self.history[body_id].tolist(), "body_id": body_id} 
-            for body_id in self.history] if self.history else []
+        if self.history is None:
+            return []
 
+        count_none_for_queue = [(body_id, len([1 for _ in self.history[body_id] if self.history[body_id] is None])) for body_id in self.history]
+        body_ids_to_take = [body_id for body_id, count_none in count_none_for_queue if count_none <= COUNT_INVALID]
+
+        data = [
+            {
+                "keypoints": [self.history[body_id][t] for t in range(self.queue_size()) if self.history[body_id][t] is not None],
+                "body_id": body_id
+            } for body_id in body_ids_to_take if body_id in self.history
+        ]
+        for e in data:
+            e["keypoints"] = np.array(e["keypoints"][-1]).tolist() if len(e["keypoints"]) > 0 else []
+        return data
 
 def test():
     data = [
