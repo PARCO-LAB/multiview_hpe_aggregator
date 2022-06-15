@@ -50,7 +50,9 @@ class KafkaCommunication:
                         "keypoints": 
                         {
                             JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj["keypoints"][parts]))] 
-                                for parts in range(len(body_obj["keypoints"])) if len(body_obj["keypoints"][parts]) == 3 and not np.isnan(body_obj["keypoints"][parts]).all()
+                                if len(body_obj["keypoints"][parts]) == 3 and not np.isnan(body_obj["keypoints"][parts]).all()
+                                else []
+                                for parts in range(len(body_obj["keypoints"])) 
                         }
                     } for body_obj in data["con"]
                 ]
@@ -66,7 +68,9 @@ class KafkaCommunication:
                         "keypoints": 
                         {
                             JOINTS_FROM_INDEX[parts]: [dict(zip(["x", "y", "z"], body_obj["keypoints"][parts]))] 
-                                for parts in range(len(body_obj["keypoints"])) if len(body_obj["keypoints"][parts]) == 3 
+                                if len(body_obj["keypoints"][parts]) == 3 and not np.isnan(body_obj["keypoints"][parts]).all()
+                                else [dict(zip(["x", "y", "z"], [None, None, None]))] 
+                                for parts in range(len(body_obj["keypoints"])) 
                         }
                     } for body_obj in data["con"]
                 ]
