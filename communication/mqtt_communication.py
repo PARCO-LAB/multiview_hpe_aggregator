@@ -6,6 +6,7 @@ import os
 import json
 import paho.mqtt.client as mqtt
 import logging
+import numpy as np
 
 from util import Log
 from util import time_ns
@@ -24,6 +25,8 @@ KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed09": [8.42896079710467, -4.56405844269265, 3.09719037563036]
 }
 
+
+KUKA_COORD = {"from": [6.85, -2.4, 0.0], "to": [7.9, -1.4, 2.0]}
 
 class MqttCommunication:
     def __init__(self, topics, uri, port=1883, client_id="", username="", password="", publish_topic="", analysis=True, log_lvl=logging.DEBUG):
@@ -90,6 +93,18 @@ class MqttCommunication:
     def on_connect(self, mqttc, obj, flags, rc):
         log.d("on_connect: {}".format(rc))
 
+    def in_kuka(self, data, center):
+        tot_count = 0
+        count_in = 0
+        for kp in data: 
+            if not np.isnan(kp).any():
+                if KUKA_COORD["from"][0] < kp[0] < KUKA_COORD["to"][0] \
+                    and KUKA_COORD["from"][1] < kp[1] < KUKA_COORD["to"][1] \
+                    and KUKA_COORD["from"][2] < kp[2] < KUKA_COORD["to"][2]:
+                    count_in += 1
+                tot_count += 1
+        return (count_in / tot_count) > 0.65 if tot_count > 0 else False
+
     def on_message(self, mqttc, obj, msg):
         topic = msg.topic
 
@@ -110,13 +125,19 @@ class MqttCommunication:
             skeletons_filtered = []
             for skeleton in skeletons_np:
                 center = Skeleton.center(skeleton)
+
+                if self.in_kuka(skeleton, center):
+                    continue
+
                 dist = Skeleton.dist(center, KNOWN_CAMERA_POSITIONS[topic])
 
-                if dist < 6.0: # meters
-                    skeletons_filtered.append(skeleton.tolist())
-                
-                elif dist < 8.0 and topic != "befine/jetsonzed07": # meters
-                    skeletons_filtered.append(skeleton.tolist())
+                if dist > 8.0: 
+                    continue
+
+                if dist > 6.0 and topic == "befine/jetsonzed07": 
+                    continue
+
+                skeletons_filtered.append(skeleton.tolist())
             
             m_in[KEY_SKELETON] = skeletons_filtered
             self.queues[topic_idx].append(m_in)
