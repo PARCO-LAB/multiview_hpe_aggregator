@@ -6,6 +6,7 @@ import time
 import os
 import json
 import numpy as np
+np.seterr(all="ignore")
 import logging
 
 from skeleton import Skeleton
@@ -49,79 +50,82 @@ class Aggregator:
         exit_i = 0
         killer = GracefulKiller()
         while not killer.kill_now:
-            t = time_ns()
-            curr_time_data = self.subscriber.get_skeletons_interval(curr_time, self.e)
-            self.aggregated_pdu += len(curr_time_data)
-            timestamps = self.get_timestamps(curr_time_data)
-            frame_ids = self.get_frame_ids(curr_time_data)
-            skeletons = self.get_skeletons(curr_time_data)
-            log.i("==== {} frames ==== : Aggregation time step {} extracted: {}".format(
-                  len(timestamps), curr_time, timestamps))
+            try: 
+                t = time_ns()
+                curr_time_data = self.subscriber.get_skeletons_interval(curr_time, self.e)
+                self.aggregated_pdu += len(curr_time_data)
+                timestamps = self.get_timestamps(curr_time_data)
+                frame_ids = self.get_frame_ids(curr_time_data)
+                skeletons = self.get_skeletons(curr_time_data)
+                log.i("==== {} frames ==== : Aggregation time step {} extracted: {}".format(
+                    len(timestamps), curr_time, timestamps))
 
-            # Manage empty skeletons
-            if not timestamps or not skeletons:
-                log.d("Found empty timestamps ({}) or empty skeletons ({})".format(timestamps, skeletons))
-                curr_data = {KEY_MESSAGE: curr_time, "con": [], "frame_ids": frame_ids}
+                # Manage empty skeletons
+                if not timestamps or not skeletons or len(skeletons) == 0:
+                    log.d("Found empty timestamps ({}) or empty skeletons ({})".format(timestamps, skeletons))
+                    curr_data = {KEY_MESSAGE: curr_time, "con": [], "frame_ids": frame_ids}
+                    if self.publisher:
+                        log.d("Publish data in {}".format(self.publisher.publish_info()))
+                        self.publisher.publish(curr_data)
+
+                    next_timestamps = self.subscriber.get_first_timestamps()
+                    next_timestamps = [t for t in next_timestamps if t >= curr_time]
+                    if len(next_timestamps) > 0:
+                        curr_time = min(next_timestamps) + self.e
+                    else:
+                        if simulate:
+                            time_to_sleep = max(5, self.step - ((time_ns() - t) * 1e-6))
+                            log.d("Sleep for {} ms".format(time_to_sleep))
+                            time.sleep(time_to_sleep / 1000.0)
+                    
+                    if self.debug:
+                        if exit_i > int(10 * 1000 / self.step):
+                            log.w("Exit for amount of empty frames > {}".format(int(10 * 1000 / self.step))) 
+                            break
+                        exit_i += 1
+                    continue
+                    
+                if self.debug:
+                    curr_time = max(timestamps) + self.e + 1
+                else:
+                    curr_times = self.subscriber.get_last_timestamps()
+                    if len(curr_times) > 0:
+                        curr_time = min(curr_times)
+                    else:
+                        curr_time = max(timestamps) + self.e + 1
+                    self.step = self.subscriber.last_latency
+
+                skeletons_np = Skeleton.to_np(skeletons)
+                camera_positions = np.array(list(self.subscriber.camera_positions.values()))
+                if self.single_person:
+                    fusion = [Skeleton.fusion(skeletons_np).tolist()]
+                else:
+                    c, spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions, mode='dbscan')
+                    temporal_fusion = self.fusion.run(spatial_fusion).get_history()
+                    fusion = temporal_fusion
+
+                curr_data = {KEY_MESSAGE: max(timestamps), "con": fusion, "frame_ids": frame_ids}
+                if self.debug:
+                    self.data.append(curr_data)
                 if self.publisher:
                     log.d("Publish data in {}".format(self.publisher.publish_info()))
+                    # print(skeletons)
+                    # print(curr_data)
                     self.publisher.publish(curr_data)
 
-                next_timestamps = self.subscriber.get_first_timestamps()
-                next_timestamps = [t for t in next_timestamps if t >= curr_time]
-                if len(next_timestamps) > 0:
-                    curr_time = min(next_timestamps) + self.e
-                else:
-                    if simulate:
-                        time_to_sleep = max(5, self.step - ((time_ns() - t) * 1e-6))
-                        log.d("Sleep for {} ms".format(time_to_sleep))
-                        time.sleep(time_to_sleep / 1000.0)
-                
+                fps = 1e9 / (time_ns() - t)
+                log.i("Aggregation time step {} - fps: {};".format(curr_time, fps))
                 if self.debug:
-                    if exit_i > int(10 * 1000 / self.step):
-                        log.w("Exit for amount of empty frames > {}".format(int(10 * 1000 / self.step))) 
-                        break
-                    exit_i += 1
+                    f = open(FILE_STATS_OUT_FPS, "a")
+                    f.write("{}\n".format(fps))
+                    f.close()
+                exit_i = 0
+                if simulate:
+                    time_to_sleep = max(5, self.step - ((time_ns() - t) * 1e-6))
+                    log.d("Sleep for {} ms".format(time_to_sleep))
+                    time.sleep(time_to_sleep / 1000.0)
+            except: 
                 continue
-                
-            if self.debug:
-                curr_time = max(timestamps) + self.e + 1
-            else:
-                curr_times = self.subscriber.get_last_timestamps()
-                if len(curr_times) > 0:
-                    curr_time = min(curr_times)
-                else:
-                    curr_time = max(timestamps) + self.e + 1
-                self.step = self.subscriber.last_latency
-
-            skeletons_np = Skeleton.to_np(skeletons)
-            camera_positions = np.array(list(self.subscriber.camera_positions.values()))
-            if self.single_person:
-                fusion = [Skeleton.fusion(skeletons_np).tolist()]
-            else:
-                c, spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions, mode='dbscan')
-                temporal_fusion = self.fusion.run(spatial_fusion).get_history()
-                fusion = temporal_fusion
-
-            curr_data = {KEY_MESSAGE: max(timestamps), "con": fusion, "frame_ids": frame_ids}
-            if self.debug:
-                self.data.append(curr_data)
-            if self.publisher:
-                log.d("Publish data in {}".format(self.publisher.publish_info()))
-                # print(skeletons)
-                # print(curr_data)
-                self.publisher.publish(curr_data)
-
-            fps = 1e9 / (time_ns() - t)
-            log.i("Aggregation time step {} - fps: {};".format(curr_time, fps))
-            if self.debug:
-                f = open(FILE_STATS_OUT_FPS, "a")
-                f.write("{}\n".format(fps))
-                f.close()
-            exit_i = 0
-            if simulate:
-                time_to_sleep = max(5, self.step - ((time_ns() - t) * 1e-6))
-                log.d("Sleep for {} ms".format(time_to_sleep))
-                time.sleep(time_to_sleep / 1000.0)
 
         if self.debug:
             with open(FILE_STATS_OUT_DATA, "w") as fd:

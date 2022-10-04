@@ -4,6 +4,7 @@
 
 import math
 import numpy as np
+np.seterr(all="ignore")
 from sklearn.cluster import DBSCAN, OPTICS, MeanShift, AffinityPropagation, AgglomerativeClustering
 import scipy.cluster.hierarchy as hcluster
 from sklearn.preprocessing import StandardScaler

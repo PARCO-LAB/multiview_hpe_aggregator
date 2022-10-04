@@ -3,6 +3,7 @@
 """
 
 import numpy as np
+np.seterr(all="ignore")
 from scipy.spatial import distance_matrix
 from scipy.optimize import linear_sum_assignment
 
