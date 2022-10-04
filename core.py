@@ -2,11 +2,13 @@
 
 """
 
+import warnings
+warnings.filterwarnings("ignore")
+
 import time
 import os
 import json
 import numpy as np
-np.seterr(all="ignore")
 import logging
 
 from skeleton import Skeleton

@@ -2,10 +2,12 @@
 
 """
 
+import warnings
+warnings.filterwarnings("ignore")
+
 # matlab:openExample('vision/MotionBasedMultiObjectTrackingExample')
 import sys
 import numpy as np
-np.seterr(all="ignore")
 from scipy.spatial import distance_matrix
 from scipy.optimize import linear_sum_assignment
 sys.path.append('skeleton')
