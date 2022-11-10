@@ -3,4 +3,5 @@ paho-mqtt
 pandas
 pip-chill
 pykalman
-sklearn
+scikit-learn
+scipy

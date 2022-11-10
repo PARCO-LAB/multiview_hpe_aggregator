@@ -42,7 +42,7 @@ class KafkaCommunication:
 
         if False:
             kafka_msg = {
-                "timestamp" : data["timestamp"],
+                "timestamp" : int(data["timestamp"]),
                 "bodies": [
                     {
                         "body_id": str(body_obj["body_id"]), 
@@ -60,7 +60,7 @@ class KafkaCommunication:
         
         else:
             kafka_msg = {
-                "timestamp" : data["timestamp"],
+                "timestamp" : int(data["timestamp"]),
                 "bodies": [
                     {
                         "body_id": str(body_obj["body_id"]), 
