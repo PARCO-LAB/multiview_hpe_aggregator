@@ -37,6 +37,13 @@ class KafkaCommunication:
         self.bootstrap_servers = [uri + ":" + str(port)]
         # self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, value_serializer=lambda x: dumps(x).encode("utf-8"))
         self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, security_protocol=protocol, sasl_mechanism=sasl_mechanism, sasl_plain_username=username, sasl_plain_password=password, value_serializer=lambda x: dumps(x).encode("utf-8"))
+        self.core = None
+        self.options_topic = None
+
+    def set_config_options(self, core, t):
+        # TODO: subscribe to topic
+        self.core = core
+        self.options_topic = t
 
     def format_to_kafka(self,data):
 

@@ -44,6 +44,13 @@ class Aggregator:
             open(FILE_STATS_OUT_FPS, "w").close()
 
         log.set_level(log_lvl)
+        self.options = None
+
+    def set_options(self, options):
+        # TODO: check options format
+        self.options = options
+        # TODO: manage options for core operations
+
 
     def loop(self, simulate=True):
         while self.subscriber.last_msg_timestamp == -1:

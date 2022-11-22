@@ -98,6 +98,8 @@ def main():
         config["GENERAL"].getboolean("debug")
     )
 
+    communication.set_config_options(aggregator, config["SUBSCRIBE-COMMUNICATION"]["options-topic"])
+
     # Run the system
     json_communication.start()
     aggregator.loop(False)

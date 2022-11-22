@@ -65,6 +65,14 @@ class MqttCommunication:
 
         log.set_level(log_lvl)
 
+        self.core = None
+        self.options_topic = None
+
+    def set_config_options(self, core, t):
+        self.mqttc.subscribe(t)
+        self.core = core
+        self.options_topic = t
+
     def publish(self, msg):
         _ = self.mqttc.publish(self.publish_topic, json.dumps(msg))
 
@@ -115,6 +123,14 @@ class MqttCommunication:
         m_in = json.loads(m_decode)
         if not m_in or m_in is None or KEY_MESSAGE not in m_in or KEY_PUBLISH not in m_in: 
             log.w("None received from topic {}".format(m_in))
+            return
+
+        if topic == self.options_topic and self.core is not None:
+            log.i("on_message from topic {}: {};".format(topic, m_in))
+            self.core.set_options(m_in)
+
+            # TODO: manage options on camera configuration here
+
             return
         
         if topic in self.topics:

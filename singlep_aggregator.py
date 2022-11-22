@@ -109,6 +109,8 @@ def main():
         config["GENERAL"].getboolean("debug")
     )
 
+    subscriber.set_config_options(aggregator, config["SUBSCRIBE-COMMUNICATION"]["options-topic"])
+
     # Run the system
     subscriber.start()
     aggregator.loop()
