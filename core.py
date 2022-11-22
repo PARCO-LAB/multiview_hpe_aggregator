@@ -11,6 +11,7 @@ import json
 import numpy as np
 import logging
 
+from communication import JsonCommunication
 from skeleton import Skeleton
 from fusion import SpatialFusion, TemporalFusion
 from util import Log, time_ns
@@ -54,7 +55,12 @@ class Aggregator:
         while not killer.kill_now:
             try: 
                 t = time_ns()
-                curr_time_data = self.subscriber.get_skeletons_interval(curr_time, self.e)
+                if type(self.subscriber) is JsonCommunication: 
+                    subscriber_data = self.subscriber.get_skeletons_interval(curr_time, self.e)
+                    curr_time_data = [e["data"] for e in subscriber_data]
+                else: 
+                    subscriber_data = self.subscriber.get_skeletons_interval(curr_time, self.e)
+                    curr_time_data = subscriber_data
                 self.aggregated_pdu += len(curr_time_data)
                 timestamps = self.get_timestamps(curr_time_data)
                 frame_ids = self.get_frame_ids(curr_time_data)
@@ -86,7 +92,7 @@ class Aggregator:
                             break
                         exit_i += 1
                     continue
-                    
+
                 if self.debug:
                     curr_time = max(timestamps) + self.e + 1
                 else:
@@ -96,7 +102,7 @@ class Aggregator:
                     else:
                         curr_time = max(timestamps) + self.e + 1
                     self.step = self.subscriber.last_latency
-
+                
                 skeletons_np = Skeleton.to_np(skeletons)
                 camera_positions = np.array(list(self.subscriber.camera_positions.values()))
                 if self.single_person:
@@ -108,7 +114,7 @@ class Aggregator:
 
                 curr_data = {KEY_MESSAGE: max(timestamps), "con": fusion, "frame_ids": frame_ids}
                 if self.debug:
-                    self.data.append(curr_data)
+                    self.data.append({"aggregation": curr_data, "maeve": subscriber_data})
                 if self.publisher:
                     log.d("Publish data in {}".format(self.publisher.publish_info()))
                     # print(skeletons)
@@ -126,7 +132,9 @@ class Aggregator:
                     time_to_sleep = max(5, self.step - ((time_ns() - t) * 1e-6))
                     log.d("Sleep for {} ms".format(time_to_sleep))
                     time.sleep(time_to_sleep / 1000.0)
-            except: 
+            except Exception as e: 
+                if self.debug:
+                    print(e)
                 continue
 
         if self.debug:
