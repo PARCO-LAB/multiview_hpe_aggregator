@@ -67,11 +67,18 @@ class MqttCommunication:
 
         self.core = None
         self.options_topic = None
+        self.config_path = None
 
-    def set_config_options(self, core, t):
+    def set_config_options(self, core, t, default_config_path=None):
         self.mqttc.subscribe(t)
         self.core = core
         self.options_topic = t
+        self.config_path = default_config_path
+
+        if default_config_path:
+            with open(default_config_path) as fd:
+                data = json.load(fd)
+            self.core.set_options(data)
 
     def publish(self, msg):
         _ = self.mqttc.publish(self.publish_topic, json.dumps(msg))
@@ -127,7 +134,7 @@ class MqttCommunication:
 
         if topic == self.options_topic and self.core is not None:
             log.i("on_message from topic {}: {};".format(topic, m_in))
-            self.core.set_options(m_in)
+            self.core.set_options(m_in, self.config_path)
 
             # TODO: manage options on camera configuration here
 

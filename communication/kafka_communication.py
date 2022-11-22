@@ -39,14 +39,15 @@ class KafkaCommunication:
         self.producer = KafkaProducer(bootstrap_servers=self.bootstrap_servers, security_protocol=protocol, sasl_mechanism=sasl_mechanism, sasl_plain_username=username, sasl_plain_password=password, value_serializer=lambda x: dumps(x).encode("utf-8"))
         self.core = None
         self.options_topic = None
+        self.config_path = None
 
-    def set_config_options(self, core, t):
+    def set_config_options(self, core, t, default_config_path=None):
         # TODO: subscribe to topic
         self.core = core
         self.options_topic = t
+        self.config_path = default_config_path
 
     def format_to_kafka(self,data):
-
         if False:
             kafka_msg = {
                 "timestamp" : int(data["timestamp"]),
@@ -64,7 +65,6 @@ class KafkaCommunication:
                     } for body_obj in data["con"]
                 ]
             }
-        
         else:
             kafka_msg = {
                 "timestamp" : int(data["timestamp"]),

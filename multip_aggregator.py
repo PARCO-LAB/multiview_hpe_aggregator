@@ -112,7 +112,11 @@ def main():
         config["GENERAL"].getboolean("debug"), log_lvl
     )
 
-    subscriber.set_config_options(aggregator, config["SUBSCRIBE-COMMUNICATION"]["options-topic"])
+    subscriber.set_config_options(
+        aggregator, 
+        config["SUBSCRIBE-COMMUNICATION"]["options-topic"],
+        config["SUBSCRIBE-COMMUNICATION"]["options-path"]
+    )
 
     # Run the system
     subscriber.start()

@@ -46,9 +46,12 @@ class Aggregator:
         log.set_level(log_lvl)
         self.options = None
 
-    def set_options(self, options):
+    def set_options(self, options, config_path=None):
         # TODO: check options format
         self.options = options
+        if config_path: 
+            with open(config_path, "w") as fd:
+                json.dump(self.options, fd)
         # TODO: manage options for core operations
 
 

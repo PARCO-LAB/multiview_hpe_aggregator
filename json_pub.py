@@ -93,7 +93,7 @@ def main():
     tstart = args.tstart
     config_file = os.path.join(os.path.dirname(__file__), args.config_file)
     if not os.path.exists(config_file):
-        log.f("Configuration file do not find, exit")
+        print("Configuration file do not find, exit")
         return
 
     config = configparser.ConfigParser(allow_no_value=True)
