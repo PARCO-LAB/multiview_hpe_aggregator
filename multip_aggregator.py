@@ -75,10 +75,20 @@ def main():
 
     topics = json.loads(config["SUBSCRIBE-COMMUNICATION"]["topic"])
     communication_topics = [(t, config["SUBSCRIBE-COMMUNICATION"].getint("qos")) for t in topics]
+    
+    def get_auth(obj):
+        try:
+            auth = obj["auth"]
+            auth = not ( auth.lower() == 'false' or auth == '0' ) 
+        except:
+            auth = True
+        return auth
+
     subscriber = subscriber_class(
         communication_topics,
         config["SUBSCRIBE-COMMUNICATION"]["broker-ip"],
         config["SUBSCRIBE-COMMUNICATION"].getint("port"),
+        get_auth(config["SUBSCRIBE-COMMUNICATION"]),
         config["SUBSCRIBE-COMMUNICATION"]["clientid"],
         config["SUBSCRIBE-COMMUNICATION"]["username"],
         config["SUBSCRIBE-COMMUNICATION"]["password"],
@@ -92,6 +102,7 @@ def main():
             None,
             config["PUBLISH-COMMUNICATION"]["broker-ip"],
             config["PUBLISH-COMMUNICATION"].getint("port"),
+            get_auth(config["PUBLISH-COMMUNICATION"]),
             config["PUBLISH-COMMUNICATION"]["clientid"],
             config["PUBLISH-COMMUNICATION"]["username"],
             config["PUBLISH-COMMUNICATION"]["password"][1:-1],

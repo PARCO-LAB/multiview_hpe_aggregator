@@ -29,7 +29,7 @@ KNOWN_CAMERA_POSITIONS = {
 KUKA_COORD = {"from": [6.85, -2.4, 0.0], "to": [7.9, -1.4, 2.0]}
 
 class MqttCommunication:
-    def __init__(self, topics, uri, port=1883, client_id="", username="", password="", publish_topic="", analysis=True, log_lvl=logging.DEBUG):
+    def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=True, log_lvl=logging.DEBUG):
         self.mqttc = mqtt.Client(client_id)
         self.mqttc.on_message = self.on_message
         self.mqttc.on_connect = self.on_connect
@@ -109,6 +109,7 @@ class MqttCommunication:
         log.d("on_connect: {}".format(rc))
 
     def in_kuka(self, data, center):
+        return False
         tot_count = 0
         count_in = 0
         for kp in data: 
