@@ -80,6 +80,9 @@ class MqttCommunication:
                 data = json.load(fd)
             self.core.set_options(data)
 
+    def publish_with_topic(self, topic, msg):
+        _ = self.mqttc.publish(topic, json.dumps(msg))
+
     def publish(self, msg):
         _ = self.mqttc.publish(self.publish_topic, json.dumps(msg))
 

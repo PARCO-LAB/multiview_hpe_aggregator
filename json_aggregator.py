@@ -75,11 +75,21 @@ def main():
     elif args.publisher == "mqtt":
         communication_class = MqttCommunication
     
+    def get_auth(obj):
+        try:
+            auth = obj["auth"]
+            auth = not ( auth.lower() == 'false' or auth == '0' ) 
+        except:
+            auth = True
+        return auth
+
+
     if communication_class is not None:
         communication = communication_class(
             None,
             config["PUBLISH-COMMUNICATION"]["broker-ip"],
             config["PUBLISH-COMMUNICATION"].getint("port"),
+            get_auth(config["PUBLISH-COMMUNICATION"]),
             config["PUBLISH-COMMUNICATION"]["clientid"],
             config["PUBLISH-COMMUNICATION"]["username"],
             config["PUBLISH-COMMUNICATION"]["password"],
