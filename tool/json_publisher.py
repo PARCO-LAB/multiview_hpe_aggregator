@@ -179,47 +179,44 @@ def person_to_array(person, extrinsics):
             joint = person[h]
             
             point = joint[0:3]
-            B = np.array([point[0], point[1], point[2], 1])
 
-            # actual 2.5D, with varying depth: not working
-            # pp = np.array([joint[3], joint[4], 1])
-            # # B = np.matmul(Kinv, pp) * joint[5] / 1000
-            # u = joint[3]
-            # v = joint[4]
-            # print(m)
-            # depth_to_mult = joint[5] / 1000
-            # depth_to_mult = pivot_point[2]
-            # print(m)
-            # print(m[2,0])
-            # mm = np.linalg.inv(m)
-            # depth_to_mult = pivot_point[2]*1000 / (mm[2, 0]*u+mm[2, 1]*v+mm[2,2])
-            # # depth_to_mult = 4
-            # B = np.matmul(Kinv, pp) * depth_to_mult
-            # B = np.hstack([B, 1])
-            # # print(B)
-            # # T k_inv[SIDE * SIDE];
-            # # inv<T>(k_inv, k, SIDE);
-            # # matarr_mul<T>(coord_3d, k_inv, coord_ext, SIDE, SIDE);
-            # # arrval_mul<T>(coord_3d, coord_3d, d, SIDE);
-            # P = B
-            # P = np.matmul(extrinsics,B)
+            # The starting point in camera space
+            P = np.array([point[0], point[1], point[2], 1])
 
-            # 3D to 2.5D. No good: 3D point is projected
+            # The code below should be made using simpler geometric transformations,
+            # since it is "simply" a depth lookup due the camera orientation with varying application distance.
+            # However, since I cannot visualize clearly how to do it, this is another way to do the
+            # same thing. Basically, it flatten the skeleton in the camera space, it applies a rotation to 
+            # find the correct plane, and the it uses that depth to perform another deprojection.
+            # A working hack due to timeline
+
+            # project everything in fixed distance from camera
+            pp = np.array([joint[3], joint[4], 1])
+            depth_to_mult = pivot_point[2]
+            P = np.matmul(Kinv, pp) * depth_to_mult
+            P = np.hstack([P, 1])
+            
+            # now, the point is in plane with the camera.
+            # Tilt skeleton so we match the camera orientation: we will have
+            # the skeleton *ROTATED* in the right plane
+
             # Rotate in function of the pivot
             Tforward = np.eye(4)
             Tforward[0:3, 3] = -pivot_point
             TF = Tforward
             TF = np.matmul(np.linalg.inv(m), Tforward)
-            
-            P = np.matmul(TF,B)
-            # now, perform the square and project back
-            # u = joint[3]
-            # v = joint[4]
-            # P[2] = 0/(m[2, 0]*u+m[2, 1]*v+m[2,2])
+            P = np.matmul(TF,P)
+            # due the pivotal point translation, Z=0 is our plane
             P[2] = 0
+            # roto-translates back
             P = np.matmul(np.linalg.inv(TF),P)
-            
-            # transform the point in the correct space
+
+            # actual 2.5D transformation: redo the deprojection with the correct depth
+            depth_to_mult = P[2]
+            P = np.matmul(Kinv, pp) * depth_to_mult
+            P = np.hstack([P, 1])
+            # 
+            # transform the point in the world space
             P = np.matmul(extrinsic,P)
 
             joint[0] = P[0]
