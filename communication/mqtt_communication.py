@@ -15,8 +15,8 @@ from skeleton import Skeleton
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
-FILE_STATS_NET_FPS = os.path.join(RESULTS_FOLDER, "network_fps.csv")
-FILE_STATS_NET_LATENCY = os.path.join(RESULTS_FOLDER, "network_latency.csv")
+# FILE_STATS_NET_FPS = os.path.join(RESULTS_FOLDER, "network_fps.csv")
+# FILE_STATS_NET_LATENCY = os.path.join(RESULTS_FOLDER, "network_latency.csv")
 
 KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed05": [6.95192622706614, -0.307240670798729, 3.12092876437291],
@@ -25,11 +25,12 @@ KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed09": [8.42896079710467, -4.56405844269265, 3.09719037563036]
 }
 
-
 KUKA_COORD = {"from": [6.85, -2.4, 0.0], "to": [7.9, -1.4, 2.0]}
 
 class MqttCommunication:
-    def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=True, log_lvl=logging.DEBUG):
+    def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=False, log_lvl=logging.DEBUG):
+        self.fn_onmessage = None
+
         self.mqttc = mqtt.Client(client_id)
         self.mqttc.on_message = self.on_message
         self.mqttc.on_connect = self.on_connect
@@ -37,9 +38,8 @@ class MqttCommunication:
         self.mqttc.on_subscribe = self.on_subscribe
         self.mqttc.on_log = self.on_log
         self.mqttc.username_pw_set(username=username, password=password)
+        self.subscribe_topics = topics
         self.mqttc.connect(uri, port)
-        if topics:
-            self.mqttc.subscribe(topics)
         self.publish_topic = publish_topic
 
         self.topics = {}
@@ -47,7 +47,8 @@ class MqttCommunication:
         self.prev_times = []
         self.queues = []
         self.received_pdus = []
-        for i, (t, _) in enumerate(topics or []):
+        # for i, (t, _) in enumerate(topics or []):
+        for i, t in enumerate(topics or []):
             self.topics[t] = i
             if t in KNOWN_CAMERA_POSITIONS:
                 self.camera_positions[t] = KNOWN_CAMERA_POSITIONS[t]
@@ -110,6 +111,8 @@ class MqttCommunication:
 
     def on_connect(self, mqttc, obj, flags, rc):
         log.d("on_connect: {}".format(rc))
+        if self.subscribe_topics:
+            self.mqttc.subscribe(self.subscribe_topics)
 
     def in_kuka(self, data, center):
         return False
@@ -125,6 +128,10 @@ class MqttCommunication:
         return (count_in / tot_count) > 0.65 if tot_count > 0 else False
 
     def on_message(self, mqttc, obj, msg):
+        if(self.fn_onmessage is not None):
+            self.fn_onmessage(mqttc, obj, msg)
+            return
+        
         topic = msg.topic
 
         # Decode message

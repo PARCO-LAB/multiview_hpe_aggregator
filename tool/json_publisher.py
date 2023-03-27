@@ -17,7 +17,7 @@ def current_milli_time():
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
-parser = argparse.ArgumentParser(description="JSON Aggregator", epilog="Mirco De Marchi & Michele Boldo")
+parser = argparse.ArgumentParser(description="JSON Republisher", epilog="Stefano Aldegheri")
 parser.add_argument("--sources",
                     "-s",
                     dest="sources",
@@ -81,6 +81,7 @@ Kinv = None
 if(args.intrinsic is not None):
     intrinsic = np.genfromtxt(args.intrinsic, delimiter=",")
     Kinv = np.linalg.inv(intrinsic)
+    K = intrinsic
 
 
 def get_rt_gravity(extrinsics):
@@ -102,14 +103,6 @@ def get_rt_gravity(extrinsics):
                     [v[2], 0, -v[0]],
                     [-v[1], v[0], 0]])
     rotm = np.identity(3) + vx + np.dot(vx, vx)*1/(1+c)
-    
-    from scipy.spatial.transform import Rotation as R
-
-    # rot_matrix : R = R.from_dcm(rotm)
-    rot_matrix : R = R.from_matrix(rotm)
-    [yaw, pitch, roll] = rot_matrix.as_euler('yxz', degrees=True)
-    # pitch = -pitch
-    roll = -roll
     rr = extrinsic.copy()
     rr[0:3,0:3] = rotm
     return rr
@@ -215,7 +208,7 @@ def person_to_array(person, extrinsics):
             depth_to_mult = P[2]
             P = np.matmul(Kinv, pp) * depth_to_mult
             P = np.hstack([P, 1])
-            # 
+            
             # transform the point in the world space
             P = np.matmul(extrinsic,P)
 
