@@ -22,6 +22,8 @@ TOPICS = json.loads(os.getenv("MQTT_TOPICS", '["befine/jetsonzed03","befine/jets
 
 should_convert_to_25d = True
 
+class CycleExitJointPreserve(Exception):
+    pass
 class CycleExit(Exception):
     pass
 import time
@@ -208,7 +210,6 @@ def person_to_array(person_in, K, Kinv, extrinsics, extrinsics_inv):
             # Rotate in function of the pivot
             Tforward = np.eye(4)
             Tforward[0:3, 3] = -pivot_point
-            TF = Tforward
             TF = np.matmul(np.linalg.inv(m), Tforward)
             P = np.matmul(TF,P)
             # due the pivotal point translation, Z=0 is our plane
@@ -230,6 +231,8 @@ def person_to_array(person_in, K, Kinv, extrinsics, extrinsics_inv):
 
         except CycleExit as e:
             joint = []
+        except CycleExitJointPreserve as e:
+            pass
         except Exception as e:
             print(e)
             # traceback.print_exc()
@@ -315,7 +318,7 @@ def main():
         return auth
     if subscriber_class is not None:
         subscriber = subscriber_class(
-            config["SUBSCRIBE-COMMUNICATION"]["topic"],
+            (config["SUBSCRIBE-COMMUNICATION"]["topic"], config["SUBSCRIBE-COMMUNICATION"].getint("qos")),
             config["SUBSCRIBE-COMMUNICATION"]["broker-ip"],
             config["SUBSCRIBE-COMMUNICATION"].getint("port"),
             get_auth(config["SUBSCRIBE-COMMUNICATION"]),
@@ -359,7 +362,7 @@ def main():
     #         [-0.25, 0, 1.50],
     #         [ 0.25, 0, 1.50],
     #         [-0.4, 0, 1.25],
-    #         [ 0.26, 0, 1.90],
+    #         [ 0.26, -0.2, 1.90],
     #         [-0.4, 0, 0.90],
     #         [ 0.26, 0, 2.15],
     #         [-0.25, 0, 1.00],
@@ -376,6 +379,8 @@ def main():
     #     "timestamp": 1679507270708,
     #     "timestamp_pub": 1679507270830
     # }
+    # human["continuousState"][0] = [[human["continuousState"][0][i][j]-[-6.62562888, 2.16364017, 0][j] for j in range(3)] for i in range(18)]
+    # publisher.publish_with_topic("vicon", human)
     # process_message(human)
 
     subscriber.start()

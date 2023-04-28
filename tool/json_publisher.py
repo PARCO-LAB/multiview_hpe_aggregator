@@ -134,88 +134,11 @@ def person_to_array(person, extrinsics):
         except:
             pass
 
-    pivot_point = None
-    # option 1: pivot point is the mid hip (or, in order, right and left)
-    def get_p(d, key):
-        try:
-            return d[key][0:3]
-        except KeyError as e:
-            return None
-    pivot_point = None
-    left_hip  = get_p(person, "left_hip")
-    if left_hip is not None:
-        pivot_point = left_hip
-    right_hip = get_p(person, "right_hip")
-    if right_hip is not None:
-        pivot_point = right_hip
-    if left_hip is not None and right_hip is not None:
-        pivot_point = [(a+b)/2 for a,b in zip(left_hip, right_hip)]
-    
-    if pivot_point is None:
-        left_shoulder  = get_p(person, "left_shoulder")
-        if left_shoulder is not None:
-            pivot_point = left_shoulder
-        right_shoulder = get_p(person, "right_shoulder")
-        if right_shoulder is not None:
-            pivot_point = right_shoulder
-        if left_shoulder is not None and right_shoulder is not None:
-            pivot_point = [(a+b)/2 for a,b in zip(left_shoulder, right_shoulder)]
-    
-    if pivot_point is None:
-        # no hip and no shoulder. What are we looking at?? Just in case, get the centroid
-        pivot_point = [ statistics.median([person[h][i] for h in person]) for i in range(3)]
-    if pivot_point is not None:
-        pivot_point = np.array(pivot_point)
-
     for h in HUMAN_PARTS:
         try:
             joint = person[h]
             
             point = joint[0:3]
-
-            # The starting point in camera space
-            P = np.array([point[0], point[1], point[2], 1])
-
-            # The code below should be made using simpler geometric transformations,
-            # since it is "simply" a depth lookup due the camera orientation with varying application distance.
-            # However, since I cannot visualize clearly how to do it, this is another way to do the
-            # same thing. Basically, it flatten the skeleton in the camera space, it applies a rotation to 
-            # find the correct plane, and the it uses that depth to perform another deprojection.
-            # A working hack due to timeline
-
-            # project everything in fixed distance from camera
-            pp = np.array([joint[3], joint[4], 1])
-            depth_to_mult = pivot_point[2]
-            P = np.matmul(Kinv, pp) * depth_to_mult
-            P = np.hstack([P, 1])
-            
-            # now, the point is in plane with the camera.
-            # Tilt skeleton so we match the camera orientation: we will have
-            # the skeleton *ROTATED* in the right plane
-
-            # Rotate in function of the pivot
-            Tforward = np.eye(4)
-            Tforward[0:3, 3] = -pivot_point
-            TF = Tforward
-            TF = np.matmul(np.linalg.inv(m), Tforward)
-            P = np.matmul(TF,P)
-            # due the pivotal point translation, Z=0 is our plane
-            P[2] = 0
-            # roto-translates back
-            P = np.matmul(np.linalg.inv(TF),P)
-
-            # actual 2.5D transformation: redo the deprojection with the correct depth
-            depth_to_mult = P[2]
-            P = np.matmul(Kinv, pp) * depth_to_mult
-            P = np.hstack([P, 1])
-            
-            # transform the point in the world space
-            P = np.matmul(extrinsic,P)
-
-            joint[0] = P[0]
-            joint[1] = P[1]
-            joint[2] = P[2]
-
         except Exception as e:
             print(e)
             joint = []

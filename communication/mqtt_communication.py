@@ -19,6 +19,9 @@ log = Log(__name__, enable_console=True, enable_file=False)
 # FILE_STATS_NET_LATENCY = os.path.join(RESULTS_FOLDER, "network_latency.csv")
 
 KNOWN_CAMERA_POSITIONS = {
+    "befine/jetsonzed03": [6.95192622706614, -0.307240670798729, 3.12092876437291],
+    "befine/jetsonzed04": [6.95192622706614, -0.307240670798729, 3.12092876437291],
+    "befine/jetsonzed06": [6.95192622706614, -0.307240670798729, 3.12092876437291],
     "befine/jetsonzed05": [6.95192622706614, -0.307240670798729, 3.12092876437291],
     "befine/jetsonzed07": [0.15295255126497, -3.84592431248964, 2.95945473578165],
     "befine/jetsonzed08": [4.54271195022572, -4.68008583158485, 3.18311133727264],
@@ -28,9 +31,10 @@ KNOWN_CAMERA_POSITIONS = {
 KUKA_COORD = {"from": [6.85, -2.4, 0.0], "to": [7.9, -1.4, 2.0]}
 
 class MqttCommunication:
-    def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=False, log_lvl=logging.DEBUG):
+    def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=False, log_lvl=logging.DEBUG,
+                 protocol=None, sasl_mechanism=None): # these last two line to be adherent with KAFKA
         self.fn_onmessage = None
-
+        
         self.mqttc = mqtt.Client(client_id)
         self.mqttc.on_message = self.on_message
         self.mqttc.on_connect = self.on_connect
@@ -47,8 +51,7 @@ class MqttCommunication:
         self.prev_times = []
         self.queues = []
         self.received_pdus = []
-        # for i, (t, _) in enumerate(topics or []):
-        for i, t in enumerate(topics or []):
+        for i, (t, _) in enumerate(topics or []):
             self.topics[t] = i
             if t in KNOWN_CAMERA_POSITIONS:
                 self.camera_positions[t] = KNOWN_CAMERA_POSITIONS[t]

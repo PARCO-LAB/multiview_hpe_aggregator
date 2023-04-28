@@ -30,8 +30,9 @@ parser.add_argument("--config",
 parser.add_argument("--subscriber",
                     "-sub",
                     dest="subscriber",
-                    required=True,
-                    help="A string between: [\"mqtt\", \"kafka\"]")
+                    required=False,
+                    help="A string between: [\"mqtt\", \"kafka\", \"none\"]",
+                    default="none")
 parser.add_argument("--publisher",
                     "-pub",
                     dest="publisher",
@@ -43,7 +44,8 @@ args = parser.parse_args()
 
 def main():
     # Handle args
-    log_lvl = getattr(logging, args.log_lvl.upper(), logging.DEBUG)
+    # log_lvl = getattr(logging, args.log_lvl.upper(), logging.DEBUG)
+    log_lvl = getattr(logging, args.log_lvl.upper(), logging.ERROR)
     log.set_level(log_lvl)
     config_file = os.path.join(os.path.dirname(__file__), args.config_file)
     if not os.path.exists(config_file):
@@ -55,17 +57,35 @@ def main():
     config.read(config_file)
 
     # Init communication
-    if args.subscriber not in ["kafka", "mqtt"]:
-        log.e("subscriber argument is not in [\"mqtt\", \"kafka\"]")
+    if args.subscriber not in ["kafka", "mqtt", "none"]:
+        log.e("subscriber argument is not in [\"mqtt\", \"kafka\", \"none\"]")
         return
     if args.publisher not in ["kafka", "mqtt", "none"]:
         log.e("publisher argument is not in [\"mqtt\", \"kafka\", \"none\"]")
         return 
 
     subscriber_class, publisher_class = None, None
+
+    try:
+        s_class = config["SUBSCRIBE-COMMUNICATION"]["communicator"]
+        if s_class == "kafka":
+            subscriber_class = KafkaCommunication
+        elif s_class == "mqtt":
+            subscriber_class = MqttCommunication
+    except:
+        pass
+    try:
+        p_class = config["PUBLISH-COMMUNICATION"]["communicator"]
+        if p_class == "kafka":
+            publisher_class = KafkaCommunication
+        elif p_class == "mqtt":
+            publisher_class = MqttCommunication
+    except:
+        pass
+
     if args.subscriber == "kafka":
         subscriber_class = KafkaCommunication
-    else: # mqtt
+    elif args.subscriber == "mqtt": # mqtt
         subscriber_class = MqttCommunication
 
     if args.publisher == "kafka":
