@@ -61,8 +61,17 @@ class Coords:
 class Skeleton:
     @staticmethod
     def to_np(skeletons):
-        arr = [[e if len(e) > 0 else [np.nan] * 3 for e in obj] for obj in skeletons]
-        return np.array(arr)
+        # it should be always N x 3. But for debug purposes, a single row could be
+        # of length > 3 because [x y z u v d a]
+        arr = []
+        try:
+            arr = [[e[:3] if len(e) > 0 else [np.nan] * 3 for e in obj] for obj in skeletons]
+            return np.array(arr)
+        except Exception as e:
+            print("serious error here! Skeleton:")
+            print(skeletons)
+            print(arr)
+            raise e
 
     @staticmethod
     def remove_nan(skeleton):

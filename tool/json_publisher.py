@@ -44,7 +44,7 @@ parser.add_argument("--log",
                     dest="log_lvl",
                     required=False,
                     help="log level of the project: DEBUG, INFO, WARNING, ERROR, FATAL",
-                    default="DEBUG")
+                    default="ERROR")
 parser.add_argument("--multiplier",
                     "-m",
                     required=False,
@@ -139,9 +139,11 @@ def person_to_array(person, extrinsics):
             joint = person[h]
             
             point = joint[0:3]
-        except Exception as e:
-            print(e)
+        except KeyError as e:
+            # human part not present: empty joint!
             joint = []
+        except Exception as e:
+            raise(e)
         if len(joint) < 3:
             # a null joint
             joint = [None, None, None]
@@ -224,12 +226,19 @@ def main():
             # j = json.load(fd)
 
     # we have all the messages, sort by timestamp for the subsequent publishing phase
-    messages = sorted(messages, key=lambda x: x["data"]["timestamp"]) 
+    messages = sorted(messages, key=lambda x: x["data"]["timestamp"])
+
+    start_time = 0
+    end_time = 1
+    # start_time = 0.15
+    # end_time = 0.3
+    messages = messages[int(len(messages)*start_time):int(len(messages)*end_time)]
     # messages = messages[int(len(messages)*0.9):]
     # messages = messages[888:889]
 
     start_time = messages[0]["data"]["timestamp"]
 
+    print("Sending messages...")
     while True:
         simulation_time_multiplier = args.multiplier
         start_time_simulation = current_milli_time()

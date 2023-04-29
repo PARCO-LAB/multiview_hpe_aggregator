@@ -20,7 +20,7 @@ parser.add_argument("--log",
                     dest="log_lvl",
                     required=False,
                     help="log level of the project: DEBUG, INFO, WARNING, ERROR, FATAL",
-                    default="DEBUG")
+                    default="ERROR")
 parser.add_argument("--config",
                     "-c",
                     dest="config_file",
