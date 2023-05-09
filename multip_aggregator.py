@@ -6,6 +6,7 @@ import json
 import argparse
 import configparser
 import logging
+import time
 
 from core import Aggregator
 from communication import MqttCommunication, KafkaCommunication
@@ -39,6 +40,11 @@ parser.add_argument("--publisher",
                     required=False,
                     help="A string between: [\"mqtt\", \"kafka\", \"none\"]",
                     default="none")
+parser.add_argument("--single",
+                    dest="single",
+                    default=False,
+                    action="store_true",
+                    help="Just a single step of the aggregator (useful for space fusion)")
 args = parser.parse_args()
 
 
@@ -151,7 +157,16 @@ def main():
 
     # Run the system
     subscriber.start()
-    aggregator.loop()
+
+    if args.single:
+        # wait until at least 1 valid message
+        while aggregator.subscriber.last_msg_timestamp == -1:
+            time.sleep(0.1)
+        aggregator.curr_time = aggregator.subscriber.last_msg_timestamp
+        aggregator.publish_configuration()
+        aggregator.runOnce()
+    else:
+        aggregator.loop()
 
 
 if __name__ == '__main__':

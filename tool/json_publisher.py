@@ -142,13 +142,14 @@ def person_to_array(person, extrinsics):
         except KeyError as e:
             # human part not present: empty joint!
             joint = []
+            point = []
         except Exception as e:
             raise(e)
-        if len(joint) < 3:
+        if len(point) < 3:
             # a null joint
-            joint = [None, None, None]
+            point = [None, None, None]
         # get the 3D point
-        person_out.append(joint)
+        person_out.append(point)
     # add the two missing points
     def avg(p1, p2):
         if p1 is None or p2 is None:
@@ -230,11 +231,11 @@ def main():
 
     start_time = 0
     end_time = 1
-    # start_time = 0.15
-    # end_time = 0.3
+    start_time = 0.7
+    end_time = 0.9
     messages = messages[int(len(messages)*start_time):int(len(messages)*end_time)]
     # messages = messages[int(len(messages)*0.9):]
-    # messages = messages[888:889]
+    # messages = messages[120:140:5]
 
     start_time = messages[0]["data"]["timestamp"]
 

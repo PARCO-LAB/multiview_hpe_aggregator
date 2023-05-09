@@ -13,11 +13,9 @@ from util import time_ns
 from util.constant import *
 from util.ctyping import *
 from skeleton import Skeleton
+import threading
 
 log = Log(__name__, enable_console=True, enable_file=False)
-
-# FILE_STATS_NET_FPS = os.path.join(RESULTS_FOLDER, "network_fps.csv")
-# FILE_STATS_NET_LATENCY = os.path.join(RESULTS_FOLDER, "network_latency.csv")
 
 KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed03": [17.0701447991371,-4.25009758735774,3.14751214518141],
@@ -28,8 +26,6 @@ KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed08": [4.488,-4.7138539119511,3.01338684304261],
     "befine/jetsonzed09": [8.30189392991714,-4.38010161040754,2.97858653340457]
 }
-
-KUKA_COORD = {"from": [6.85, -2.4, 0.0], "to": [7.9, -1.4, 2.0]}
 
 class MqttCommunication:
     def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=False, log_lvl=logging.DEBUG,
@@ -64,6 +60,7 @@ class MqttCommunication:
             self.received_pdus.append(0)
 
         self.last_msg_timestamp = -1
+        self.last_max_msg_timestamp = -1
         self.last_latency = -1
 
         self.analysis = analysis
@@ -71,6 +68,8 @@ class MqttCommunication:
         self.core = None
         self.options_topic = None
         self.config_path = None
+
+        self.event = threading.Event()
 
     def set_config_options(self, core, t, default_config_path=None):
         self.mqttc.subscribe(t)
@@ -83,8 +82,11 @@ class MqttCommunication:
                 data = json.load(fd)
             self.core.set_options(data)
 
-    def publish_with_topic(self, topic, msg):
-        _ = self.mqttc.publish(topic, json.dumps(msg))
+    def publish_with_topic(self, topic, msg, qos=0, retain=False):
+        if msg is None:
+            _ = self.mqttc.publish(topic, None, qos, retain)
+        else:
+            _ = self.mqttc.publish(topic, json.dumps(msg), qos, retain)
 
     def publish(self, msg):
         _ = self.mqttc.publish(self.publish_topic, json.dumps(msg))
@@ -99,10 +101,14 @@ class MqttCommunication:
         ret = dict()
         for i, q in enumerate(self.queues):
             queue_name = self.topics_from_idx[i]
+            # q_ret = [i for i in q
+            #          if KEY_MESSAGE in i and time - error <= i[KEY_MESSAGE] <= time + error]
             q_ret = [i for i in q
-                     if KEY_MESSAGE in i and time - error <= i[KEY_MESSAGE] <= time + error]
+                     if KEY_MESSAGE in i]
             if q_ret:
-                ret[queue_name] = q_ret
+                # pick only the last message, we assume it is sorted by timestamp!
+                ret[(queue_name,i)] = [q_ret[-1]]
+                # delete all the messages read!
                 del q[:q.index(q_ret[-1]) + 1]
         return ret
 
@@ -118,19 +124,6 @@ class MqttCommunication:
         log.d("on_connect: {}".format(rc))
         if self.subscribe_topics:
             self.mqttc.subscribe(self.subscribe_topics)
-
-    def in_kuka(self, data, center):
-        return False
-        tot_count = 0
-        count_in = 0
-        for kp in data: 
-            if not np.isnan(kp).any():
-                if KUKA_COORD["from"][0] < kp[0] < KUKA_COORD["to"][0] \
-                    and KUKA_COORD["from"][1] < kp[1] < KUKA_COORD["to"][1] \
-                    and KUKA_COORD["from"][2] < kp[2] < KUKA_COORD["to"][2]:
-                    count_in += 1
-                tot_count += 1
-        return (count_in / tot_count) > 0.65 if tot_count > 0 else False
 
     def on_message(self, mqttc, obj, msg):
         if(self.fn_onmessage is not None):
@@ -158,33 +151,15 @@ class MqttCommunication:
         
         if topic in self.topics:
             topic_idx = self.topics[topic]
-
-            skeletons_np = Skeleton.to_np(self.get_skeletons([m_in]))
-
-            skeletons_filtered = []
-            for skeleton in skeletons_np:
-                center = Skeleton.center(skeleton)
-
-                if self.in_kuka(skeleton, center):
-                    continue
-
-                dist = Skeleton.dist(center, KNOWN_CAMERA_POSITIONS[topic])
-
-                if dist > 8.0: 
-                    continue
-
-                if dist > 6.0 and topic == "befine/jetsonzed07": 
-                    continue
-
-                skeletons_filtered.append(skeleton.tolist())
-            
-            m_in[KEY_SKELETON] = skeletons_filtered
             self.queues[topic_idx].append(m_in)
             self.received_pdus[topic_idx] += 1
 
             latency = (t - self.prev_times[topic_idx]) * 1e-6
             self.last_latency = latency
             self.last_msg_timestamp = m_in[KEY_MESSAGE]
+            self.last_max_msg_timestamp = max(self.last_max_msg_timestamp, self.last_msg_timestamp)
+            self.event.set()
+
             self.prev_times[topic_idx] = time_ns()
         else:
             log.w("on_message from topic not recognized: {}".format(topic))

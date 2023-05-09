@@ -1,10 +1,77 @@
 #!/usr/bin/env python3
+from typing import Dict, List, Tuple, Any, Literal, Annotated, TypeVar, Type, Self
+import numpy.typing as npt
+import numpy as np
+import typing
+import math
 
-from typing import Dict, List, Any
+
 Joint = List[float]
-Person = List[Joint]
-People = List[Person]
+PersonArray = List[Joint]
+PersonNP = Annotated[npt.NDArray[np.float32], Literal[18, 3]]
+
+PeopleArray = List[PersonArray]
+PeopleNP = npt.NDArray[np.float32]
+
+PersonOrPeopleNP=TypeVar('PersonOrPeopleNP', PersonNP, PeopleNP)
 
 Message = Dict[str, Any]
 Queue = List[Message]
-Queues = Dict[str, Queue]
+Queues = Dict[Tuple[str,int], Queue]
+# Queues = List[Queue]
+
+def valid_point_from_message(points: List):
+    # a point coming from the message
+    # it must have [x, y, z] in the first 3 positions.
+    # can be more because of debug. Assure the number are valid!
+    is_valid = True
+    is_valid = is_valid and len(points) >= 3 # -> has enough point
+    is_valid = is_valid and all([v is not None for v in points[:3]]) # -> valid value
+    is_valid = is_valid and all([math.isfinite(v) for v in points[:3]]) # -> check if not nan or inifinity
+    return is_valid
+
+class SkeletonSingle:
+    def __init__(self, skeleton: PersonNP, queues:List[int], queues_s:List[str]):
+        self.person = skeleton
+        self.queues = queues
+        self.queues_s = queues_s
+    @staticmethod
+    def from_list_multiple(skeletons: List[Tuple[PersonArray,List[int],List[str]]]) -> List['SkeletonSingle']:
+        arr = []
+        try:
+            arr = [SkeletonSingle(
+                    np.array([e[:3] if len(e) > 0 else [np.nan] * 3 for e in obj]),
+                    queue,)
+                    for (obj, queue, queue_s) in skeletons]
+            return arr
+        except Exception as exc:
+            print("serious error here! Skeleton:")
+            print(skeletons)
+            print(arr)
+            raise exc
+    @staticmethod
+    def from_list(skeleton: PersonArray, queues: List[int], queues_s: List[str]) -> 'SkeletonSingle':
+        try:
+            # print("SKELETON IN INPUT!")
+            # print("shall become:")
+            # for e in skeleton:
+            #     if valid_point_from_message(e):
+            #         print('VALID:')
+            #     else:
+            #         print('NOT VALID')
+            #     print(e)
+            # # [e[:3] if valid_point_from_message(e) else [np.nan] * 3 for e in skeleton]
+            # input: NxM.
+            return SkeletonSingle(
+                    np.array([e[:3] if valid_point_from_message(e) else [np.nan] * 3 for e in skeleton]),
+                    queues,
+                    queues_s)
+        except Exception as exc:
+            print("serious error here! Skeleton:")
+            print(skeleton)
+            raise exc
+
+People=List[SkeletonSingle]
+T=TypeVar('T')
+TNP=TypeVar('TNP', bound=np.generic, covariant=True)
+Array1=Annotated[npt.NDArray[TNP], Literal[18, 3]]
