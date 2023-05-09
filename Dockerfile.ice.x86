@@ -7,12 +7,12 @@ RUN pip install --upgrade pip
 WORKDIR /aggregator
 COPY . .
 RUN pip3 install -r requirements.txt
-RUN pip3 install pyarmor
+# RUN pip3 install pyarmor
 # RUN python3 -m compileall -b .
-RUN pyarmor obfuscate --recursive multip_aggregator.py
+# RUN pyarmor obfuscate --recursive multip_aggregator.py
 
-WORKDIR /aggregator_bin
-RUN mv /aggregator/dist/* .
-RUN rm -rf /aggregator
+# WORKDIR /aggregator_bin
+# RUN mv /aggregator/dist/* .
+# RUN rm -rf /aggregator
 
 CMD ["python3", "multip_aggregator.py", "-c", "/mnt/nas/config.ini", "-sub", "mqtt", "-pub", "kafka", "-l", "ERROR"]
