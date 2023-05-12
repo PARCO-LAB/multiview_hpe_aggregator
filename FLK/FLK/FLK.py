@@ -1,0 +1,46 @@
+from .AKF import AKF
+from .BCA import BCA
+from .LPF import EMA
+
+from numpy import typing as npt
+import numpy as np
+
+class FLK:
+    
+    def __init__(self,fs,skeleton,keypoints,model_path=None,latency=0):
+
+        self.AKF = AKF(fs,skeleton,keypoints,model_path)
+                
+        # Default latency is set to 0
+        self.latency = latency
+        self.keypoints = keypoints
+        self.BCA = BCA(skeleton,keypoints)
+        
+        self.LPF = EMA(0.99,skeleton)
+
+        # Activate LPF
+        if self.latency > 0:
+            pass
+
+    def reset(self):
+        self.AKF.reset()
+        self.BCA.reset()
+
+    def predict(self) -> npt.NDArray[np.float64]:
+        skeleton =  self.AKF.predict()
+        after_BCA = self.BCA.correct(skeleton,self.keypoints)
+        return after_BCA
+
+    def correct(self,skeleton) -> npt.NDArray[np.float64]:
+        filtered = self.AKF.correct(skeleton)
+
+        filtered = self.BCA.correct(filtered,self.keypoints)
+
+        filtered = self.LPF.correct(filtered)
+
+        if self.latency == 0:
+            self.AKF.old_skeleton = filtered
+            return filtered
+        
+        else:
+            pass

@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 from util.ctyping import *
 from util.constant import *
+from util import GlobalOption
 
 from skeleton import Skeleton
 
@@ -30,23 +31,35 @@ def distance(s1: SkeletonSingle, s2: SkeletonSingle) -> float:
     nan_s1 = np.isnan(s1.person)
     nan_s2 = np.isnan(s2.person)
 
-    new_s[:] = Skeleton.fusion(np.array([s1.person, s2.person]), None)
+    new_s[:] = Skeleton.fusion(np.array([s1.person, s2.person]), None, func=np.nanmedian)
     new_s[~nan_s1 & nan_s2] = s1.person[~nan_s1 & nan_s2]
     new_s[nan_s1 & ~nan_s2] = s2.person[nan_s1 & ~nan_s2]
 
+    # use only some keypoints for calculating center point
+    if GlobalOption.SpatialFusion.USE_PARTIAL_JOINTS_FOR_FUSION:
+        new_s = new_s[GlobalOption.SpatialFusion.PARTIAL_JOINTS,:]
+        s1p = s1.person[GlobalOption.SpatialFusion.PARTIAL_JOINTS,:].copy()
+        s2p = s2.person[GlobalOption.SpatialFusion.PARTIAL_JOINTS,:].copy()
+    else:
+        new_s = new_s[:,:]
+        s1p = s1.person[:,:].copy()
+        s2p = s2.person[:,:].copy()
+
     new_skeleton = Skeleton.remove_nan(s1.person-s2.person)
     if new_skeleton.shape[0] < 3:
-        # too little point to join together
+        # too little point to join together, assume they are NOT the same people
         return float('inf')
+
+    new_s_center = Skeleton.center(new_s)
+    s1_center = Skeleton.center(s1p)
+    s2_center = Skeleton.center(s2p)
     
-    return min(np.linalg.norm(Skeleton.center(new_s)-Skeleton.center(s1.person)),
-                np.linalg.norm(Skeleton.center(new_s)-Skeleton.center(s2.person)))
-        
-    # let's assume the two skeleton are of the same person.
-    return 0
+    dist_s1 = np.linalg.norm(new_s_center-s1_center)
+    dist_s2 = np.linalg.norm(new_s_center-s2_center)
+    return min(dist_s1, dist_s2)# type: ignore  # we know for sure it is a float
 
 class CustomClustering():
-    def __init__(self, max_distance=0.4, inner_creation=False):
+    def __init__(self, max_distance, inner_creation=False):
         self.max_distance = max_distance
         self.labels_ = []
         self.master = inner_creation
@@ -138,12 +151,12 @@ class SpatialFusion:
         return skeletons_clean
 
     @staticmethod
-    def run(skeletons : People, cameras=None, mode="dbscan") -> People:
+    def run(skeletons : People, cameras=None, mode=GlobalOption.SpatialFusion.MODE) -> People:
         skeletons = SpatialFusion.remove_infinity(skeletons)
         valid_kps_count = Skeleton.count_valid(skeletons)
 
         # Filter skeletons for kps amount. At the moment done in skeleton retrieval too
-        skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] >= 4]
+        skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
         if len(skeletons_valid) == 0:
             return []
         skeletons, valid_kps_count = zip(*skeletons_valid) #type:ignore  #result is correct, seems issue #500 of pyright
@@ -168,7 +181,7 @@ class SpatialFusion:
         for skeleton in skeletons:
             d = Skeleton.dist_center(np.array([skeleton.person]), np.median)
             # d is a 1x18 vector encoding distance from center point!
-            mask = np.argwhere(d > global_options.max_distance_from_center)
+            mask = np.argwhere(d > GlobalOption.SpatialFusion.max_distance_from_center)
             # mask is now an Nx2 vector, where column 0 will always be 0 (cause index of skeleton)
             # due to previous implementation, and second will be the index of depth too far
             skeleton.person[mask[:, 1]] = np.array([np.nan] * skeleton.person.shape[-1])
@@ -207,7 +220,6 @@ class SpatialFusion:
         average_kps_count = np.mean(np.array(valid_kps_count))
         # min_samples = max(int(average_kps_count / 2), 1)
         min_samples = 4
-        mode = 'custom'
         min_eps = 0.4
         if mode == "dbscan":      
             average_dist_center = Skeleton.dist_center_mean(skeletons_np)
@@ -222,7 +234,7 @@ class SpatialFusion:
         elif mode == 'agglomerative':
             cl = AgglomerativeClustering(distance_threshold=min_eps, n_clusters=None).fit(data)
         elif mode == 'custom':
-            cl = CustomClustering().fit(skeletons)
+            cl = CustomClustering(GlobalOption.SpatialFusion.MAX_DISTANCE_TO_AGGREGATE).fit(skeletons)
             # trick to get it working due previous code: select only the labels
             # corresponding to the rows of skeletons which has not nan!
             label = np.array(cl.labels_)

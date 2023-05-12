@@ -22,13 +22,22 @@ VALID_BOXES = {
     "befine/jetsonzed09": [7.69189392991713,-4.38010161040754,2,4.3,4.1,4.5]
 }
 
-
-from dataclasses import dataclass
-
-@dataclass
-class Option:
-    max_distance_from_center: float
-
-global_options = Option(
-    2
-)
+class Joints:
+    NOSE = 0
+    LEFT_EAR = 1
+    RIGHT_EAR = 2
+    LEFT_SHOULDER = 3
+    RIGHT_SHOULDER = 4
+    LEFT_ELBOW = 5
+    RIGHT_ELBOW = 6
+    LEFT_WRIST = 7
+    RIGHT_WRIST = 8
+    LEFT_HIP = 9
+    RIGHT_HIP = 10
+    LEFT_KNEE = 11
+    RIGHT_KNEE = 12
+    LEFT_ANKLE = 13
+    RIGHT_ANKLE = 14
+    NECK = 15
+    CHEST = 16
+    MID_HIP = 17

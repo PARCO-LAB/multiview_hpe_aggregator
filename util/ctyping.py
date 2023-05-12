@@ -4,14 +4,15 @@ import numpy.typing as npt
 import numpy as np
 import typing
 import math
+from . import GlobalOption
 
 
 Joint = List[float]
 PersonArray = List[Joint]
-PersonNP = Annotated[npt.NDArray[np.float32], Literal[18, 3]]
+PersonNP = Annotated[npt.NDArray[np.float64], Literal[18, 3]]
 
 PeopleArray = List[PersonArray]
-PeopleNP = npt.NDArray[np.float32]
+PeopleNP = npt.NDArray[np.float64]
 
 PersonOrPeopleNP=TypeVar('PersonOrPeopleNP', PersonNP, PeopleNP)
 
@@ -33,15 +34,26 @@ def valid_point_from_message(points: List):
 class SkeletonSingle:
     def __init__(self, skeleton: PersonNP, queues:List[int], queues_s:List[str]):
         self.person = skeleton
+        self.person[GlobalOption.INVALID_JOINTS, :] = np.nan
         self.queues = queues
         self.queues_s = queues_s
+
+        # valid if at least one point!
+        self.valid = not all(np.ravel(np.isnan(skeleton)).tolist())
+
+    def check_valid(self, min_points):
+        # from 18x3 to 18x1, then count the non-nan value
+        self.valid = sum(~np.isnan(self.person).any(axis=-1)) >= min_points
+        return self.valid
+
     @staticmethod
     def from_list_multiple(skeletons: List[Tuple[PersonArray,List[int],List[str]]]) -> List['SkeletonSingle']:
         arr = []
         try:
             arr = [SkeletonSingle(
                     np.array([e[:3] if len(e) > 0 else [np.nan] * 3 for e in obj]),
-                    queue,)
+                    queue,
+                    queue_s)
                     for (obj, queue, queue_s) in skeletons]
             return arr
         except Exception as exc:
