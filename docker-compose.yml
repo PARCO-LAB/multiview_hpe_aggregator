@@ -1,0 +1,11 @@
+version: '3'
+services:
+    edgedevice:
+        image: aggregator
+        container_name: aggregator
+        user: "${UID}:${GID}"
+        # ports:
+        #     - 8083:80/tcp
+        #     - 31678:31678/tcp
+        volumes:
+          - ${PWD}/ice-config.ini:/mnt/nas/config.ini

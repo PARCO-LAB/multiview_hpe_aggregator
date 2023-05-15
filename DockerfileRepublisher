@@ -1,0 +1,25 @@
+ARG BASE_IMAGE=nvcr.io/nvidia/l4t-base:r32.5.0
+FROM ${BASE_IMAGE}
+
+# GLOBAL INSTALL
+RUN apt-get update && apt-get upgrade -y && apt-get autoclean && \
+    apt-get install git -y && \
+    apt-get install python3-11 && \
+    apt-get install python3-pip -y && \
+    python3 -m pip install --upgrade pip
+
+# VIRTUALENV
+RUN pip3 install virtualenv
+RUN virtualenv .venv -p python3
+RUN . .venv/bin/activate
+
+# AGGREGATOR
+WORKDIR /republisher_25d
+
+COPY ./requirements .
+RUN pip3 install -r requirements.txt
+
+COPY . .
+WORKDIR /republisher_25d/tool
+
+CMD ["python3", "from_3d_to_25d.py", "-c", "/mnt/nas/config_republisher.ini", "-sub", "mqtt", "-pub", "mqtt", "--intrinsic", "/mnt/nas/intrinsics.txt", "--extrinsic" "/mnt/nas/extrinsics.txt" ]

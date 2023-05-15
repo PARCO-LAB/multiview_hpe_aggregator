@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-from typing import Dict, List, Tuple, Any, Literal, Annotated, TypeVar, Type, Self
+
+IS_PYTHON_311 = False
+import sys
+if sys.version_info[1] >= 11:
+    IS_PYTHON_311 = True
+
+if IS_PYTHON_311:
+    from typing import Dict, List, Tuple, Any, Literal, Annotated, TypeVar, Type, Self
+else:
+    from typing import Dict, List, Tuple, Any, Literal, Annotated, TypeVar, Type
+    Self = TypeVar('Self')
+
 import numpy.typing as npt
 import numpy as np
 import typing
@@ -34,6 +45,9 @@ def valid_point_from_message(points: List):
 class SkeletonSingle:
     def __init__(self, skeleton: PersonNP, queues:List[int], queues_s:List[str]):
         self.person = skeleton
+        # this is a temporary fix because an error on the republisher 2.5D
+        if self.person.shape[0] > 18:
+            self.person = self.person[:18,:]
         self.person[GlobalOption.INVALID_JOINTS, :] = np.nan
         self.queues = queues
         self.queues_s = queues_s
