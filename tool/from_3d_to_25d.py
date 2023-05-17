@@ -301,16 +301,40 @@ def main():
     config.read(config_file)
 
     # Init communication
+    if args.subscriber not in ["kafka", "mqtt", "none"]:
+        log.e("subscriber argument is not in [\"mqtt\", \"kafka\", \"none\"]")
+        return
+    if args.publisher not in ["kafka", "mqtt", "none"]:
+        log.e("publisher argument is not in [\"mqtt\", \"kafka\", \"none\"]")
+        return 
     subscriber_class, publisher_class = None, None
-    if args.publisher == "kafka":
-        publisher_class = KafkaCommunication
-    elif args.publisher == "mqtt":
-        publisher_class = MqttCommunication
-    
+
+    try:
+        s_class = config["SUBSCRIBE-COMMUNICATION"]["communicator"]
+        if s_class == "kafka":
+            subscriber_class = KafkaCommunication
+        elif s_class == "mqtt":
+            subscriber_class = MqttCommunication
+    except:
+        pass
+    try:
+        p_class = config["PUBLISH-COMMUNICATION"]["communicator"]
+        if p_class == "kafka":
+            publisher_class = KafkaCommunication
+        elif p_class == "mqtt":
+            publisher_class = MqttCommunication
+    except:
+        pass
+
     if args.subscriber == "kafka":
         subscriber_class = KafkaCommunication
-    elif args.subscriber == "mqtt":
+    elif args.subscriber == "mqtt": # mqtt
         subscriber_class = MqttCommunication
+
+    if args.publisher == "kafka":
+        publisher_class = KafkaCommunication
+    elif args.publisher == "mqtt": 
+        publisher_class = MqttCommunication
     
     def get_auth(obj):
         try:

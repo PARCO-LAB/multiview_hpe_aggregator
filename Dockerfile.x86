@@ -1,12 +1,10 @@
 ARG BASE_IMAGE=python:3.11.3-slim
 FROM ${BASE_IMAGE}
 
-RUN pip install --upgrade pip
-
-# AGGREGATOR
 WORKDIR /aggregator
 COPY requirements.txt .
-RUN pip3 install -r requirements.txt
+
+RUN pip install --upgrade pip && pip3 install -r requirements.txt
 COPY . .
 # RUN pip3 install pyarmor
 # # RUN python3 -m compileall -b .
