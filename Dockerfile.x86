@@ -14,4 +14,4 @@ COPY . .
 # RUN mv /aggregator/dist/* .
 # RUN rm -rf /aggregator
 
-CMD ["python3", "multip_aggregator.py", "-c", "/mnt/nas/config.ini", "-sub", "mqtt", "-pub", "kafka"]
+CMD ["python3", "multip_aggregator.py", "-c", "/mnt/nas/config.ini"]

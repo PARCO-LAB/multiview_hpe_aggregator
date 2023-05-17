@@ -155,14 +155,14 @@ def get_pivot(person):
         except KeyError as e:
             return None
     pivot_point = None
-    left_hip  = get_p(person, "left_hip")
-    if left_hip is not None:
-        pivot_point = left_hip
-    right_hip = get_p(person, "right_hip")
-    if right_hip is not None:
-        pivot_point = right_hip
-    if left_hip is not None and right_hip is not None:
-        pivot_point = [(a+b)/2 for a,b in zip(left_hip, right_hip)]
+    left_shoulder  = get_p(person, "left_shoulder")
+    if left_shoulder is not None:
+        pivot_point = left_shoulder
+    right_shoulder = get_p(person, "right_shoulder")
+    if right_shoulder is not None:
+        pivot_point = right_shoulder
+    if left_shoulder is not None and right_shoulder is not None:
+        pivot_point = [(a+b)/2 for a,b in zip(left_shoulder, right_shoulder)]
     if pivot_point is None:
         # no hip and no shoulder. What are we looking at?? Just in case, get the centroid
         try:
@@ -248,10 +248,12 @@ def person_to_array(person_in, extrinsic, extrinsic_inv, K, Kinv, stabilization_
         if p1 is None or p2 is None:
             return None
         return (p1+p2)/2
-    # mid shoulder
-    person_out.append([avg(person_out[3][k], person_out[4][k]) for k in range(3)])
-    # mid hip
-    person_out.append([avg(person_out[9][k], person_out[10][k]) for k in range(3)])
+    if(len(person_out) < 18):
+        # add the point of mid shoulder and mid hip only if not already present in the original one!
+        # mid shoulder
+        person_out.append([avg(person_out[3][k], person_out[4][k]) for k in range(3)])
+        # mid hip
+        person_out.append([avg(person_out[9][k], person_out[10][k]) for k in range(3)])
     
     return person_out
 
