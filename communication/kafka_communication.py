@@ -109,8 +109,9 @@ class KafkaCommunication:
         return kafka_msg
 
     def publish(self, data):
-        data_processed = self.format_to_kafka(data)
-        self.producer.send(self.publish_topic, value=data_processed)
+        # data_processed = self.format_to_kafka(data)
+        # self.producer.send(self.publish_topic, value=data_processed)
+        self.producer.send(self.publish_topic, value=data)
         self.producer.flush() #< Comment for async.
 
     def publish_info(self):
