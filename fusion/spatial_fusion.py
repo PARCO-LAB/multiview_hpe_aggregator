@@ -3,6 +3,8 @@
 """
 
 import warnings
+
+from util.log import Log
 warnings.filterwarnings("ignore")
 
 import math
@@ -21,6 +23,7 @@ from skeleton import Skeleton
 KEYPOINT_COUPLES = [(4, 10), (3, 9)]
 # KEYPOINT_COUPLES = [(0, 2), (3, 4)]
 
+log = Log(__name__, enable_console=True, enable_file=False)
 
 def distance(s1: SkeletonSingle, s2: SkeletonSingle) -> float:
     same_camera = any([q in s2.queues_s for q in s1.queues_s])
@@ -37,18 +40,26 @@ def distance(s1: SkeletonSingle, s2: SkeletonSingle) -> float:
 
     # use only some keypoints for calculating center point
     if GlobalOption.SpatialFusion.USE_PARTIAL_JOINTS_FOR_FUSION:
+        log.d("using partial joints check")
         new_s = new_s[GlobalOption.SpatialFusion.PARTIAL_JOINTS,:]
         s1p = s1.person[GlobalOption.SpatialFusion.PARTIAL_JOINTS,:].copy()
         s2p = s2.person[GlobalOption.SpatialFusion.PARTIAL_JOINTS,:].copy()
-    else:
+    
+    # in case we want to use full skeleton OR the partial joints didn't match,
+    # use the full skeleton!
+    if not GlobalOption.SpatialFusion.USE_PARTIAL_JOINTS_FOR_FUSION \
+        or np.all(np.isnan(s1p.ravel())) or np.all(np.isnan(s2p.ravel())):
+        log.d("using full joints check")
         new_s = new_s[:,:]
         s1p = s1.person[:,:].copy()
         s2p = s2.person[:,:].copy()
 
     new_skeleton = Skeleton.remove_nan(s1.person-s2.person)
-    if new_skeleton.shape[0] < 3:
-        # too little point to join together, assume they are NOT the same people
-        return float('inf')
+    if new_skeleton.shape[0] == 0:
+        # 0 point in common, it should be different people? Don't decide in the 
+        # metric!
+        pass
+        # return float('inf')
 
     new_s_center = Skeleton.center(new_s)
     s1_center = Skeleton.center(s1p)
@@ -56,7 +67,8 @@ def distance(s1: SkeletonSingle, s2: SkeletonSingle) -> float:
     
     dist_s1 = np.linalg.norm(new_s_center-s1_center)
     dist_s2 = np.linalg.norm(new_s_center-s2_center)
-    return min(dist_s1, dist_s2)# type: ignore  # we know for sure it is a float
+    log.d(f"distances calculated: {dist_s1} and {dist_s2}")
+    return max(dist_s1, dist_s2)# type: ignore  # we know for sure it is a float
 
 class CustomClustering():
     def __init__(self, max_distance, inner_creation=False):
@@ -75,15 +87,19 @@ class CustomClustering():
             min_d = float('inf')
             for i, s2 in enumerate(my_skeleton):
                 d = distance(s1, s2)
+                log.d(f"Computed distance from s1 and s2: {d}")
                 if d <= self.max_distance and d < min_d:
                     min_d = d
                     min_idx = i
             if min_idx == -1:
                 # no skeleton close enough!
+                log.d(f"Creating new skeleton from queue: [{','.join(s1.queues_s)}]")
                 my_skeleton.append(SkeletonSingle(s1.person.copy(),s1.queues,s1.queues_s))
                 new_labels.append(len(new_labels))
             else:
                 s2 = my_skeleton[min_idx]
+
+                log.d(f"Aggregating skeleton from queues [{','.join(s1.queues_s)}] to existing skeleton from queues: {','.join(s2.queues_s)}")
                 s = np.array([s1.person, s2.person])
                 s2.person = Skeleton.fusion(s, None)
                 s2.queues.extend(s1.queues)

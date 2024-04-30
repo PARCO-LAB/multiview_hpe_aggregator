@@ -1,7 +1,7 @@
 from .constant import *
 
 MINIMUM_POINTS_SKELETON = 6
-MINIMUM_POINTS_INSIDE_BOX = 4
+MINIMUM_POINTS_INSIDE_BOX = 1
 
 INVALID_JOINTS = (
     Joints.NOSE,
@@ -29,7 +29,7 @@ class SpatialFusion:
     max_distance_from_center = 2
 
     MODE="custom"
-    MAX_DISTANCE_TO_AGGREGATE = 0.8
+    MAX_DISTANCE_TO_AGGREGATE = 1.5
 
     USE_PARTIAL_JOINTS_FOR_FUSION=True
     PARTIAL_JOINTS = (
@@ -41,7 +41,7 @@ class SpatialFusion:
     )
 
 class TemporalFusion:
-    ENABLE = True
+    ENABLE = False
     # Cost of non assigning a person: the lower, the more probable person will not be detected
     COST_OF_NON_ASSIGNMENT = 1
     # if not visible for X instant, delete the track

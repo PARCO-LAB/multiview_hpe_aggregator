@@ -56,6 +56,7 @@ class SkeletonSingle:
         self.valid = not all(np.ravel(np.isnan(skeleton)).tolist())
 
     def check_valid(self, min_points):
+        return True
         # from 18x3 to 18x1, then count the non-nan value
         self.valid = sum(~np.isnan(self.person).any(axis=-1)) >= min_points
         return self.valid
