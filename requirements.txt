@@ -6,3 +6,5 @@ pykalman
 scikit-learn
 scipy
 typed-argument-parser
+nimblephysics
+cvxpy
