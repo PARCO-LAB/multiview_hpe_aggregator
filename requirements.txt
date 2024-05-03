@@ -5,3 +5,4 @@ pip-chill
 pykalman
 scikit-learn
 scipy
+typed-argument-parser
