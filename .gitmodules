@@ -1,0 +1,3 @@
+[submodule "Biomechanical-Model"]
+	path = Biomechanical-Model
+	url = https://github.com/PARCO-LAB/Biomechanical-Model
