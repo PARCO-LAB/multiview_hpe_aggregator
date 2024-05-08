@@ -17,7 +17,7 @@ class ArgumentParser(Tap):
     """List of sources file to load the information from"""
     topics  : List[str]
     """Topic to load the info used for camera distance computation """
-    log: Literal["DEBUG", "INFO", "WARNING", "ERROR", "FATAL"] = "INFO"
+    log: Literal["DEBUG", "INFO", "WARNING", "ERROR", "FATAL"] = "FATAL"
     """Log level to report"""
     config: str = "defconfig.ini"
     """path to configuration file with all settings"""

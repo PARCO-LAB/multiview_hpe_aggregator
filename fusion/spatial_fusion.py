@@ -193,7 +193,7 @@ class SpatialFusion:
         # skeletons = skeletons_within_shape
         # valid_kps_count = valid 
 
-        # Remove outliers. Done by setting nan to point outside radius
+        # Remove keypoint outliers. Done by setting nan to point outside radius
         for skeleton in skeletons:
             d = Skeleton.dist_center(np.array([skeleton.person]), np.median)
             # d is a 1x18 vector encoding distance from center point!
