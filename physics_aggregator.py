@@ -4,13 +4,15 @@ import logging
 from logging import DEBUG
 from communication.simple_json_communication import BasicJsonCommunication
 from core import Aggregator
-from BiomechanicalModel import DynamicSkeleton, Skeleton
+from COMETH import DynamicSkeleton,Skeleton
 from util import Log, KEY_MESSAGE, GlobalOption
 from skeleton import Skeleton as Skeleton_agg
 import numpy as np
 from typing import List
 from scipy.optimize import linear_sum_assignment
 from fusion import SpatialFusion, TemporalFusion, SpatialFusionLog
+import concurrent.futures
+import time
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
@@ -19,11 +21,13 @@ class DynamicAggregator(Aggregator):
     def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG):
         super().__init__(subscriber, step, window, single_person, publisher, debug, log_lvl)
         self.dynamic_skeletons : List[DynamicSkeleton] = []
-        self.s12 = Skeleton('BiomechanicalModel/BODY12.xml')
+        self.s12 = Skeleton('COMETH/BODY12.xml')
         self.mapping = [14, 9, 12, 6,  7, 11, 8, 10, 13, 5, 16, 15]
         self.lsa_treshold = 1
-        self.max_velocity = 3
+        # self.max_velocity = 2000
         self.timeout = 1000 # ms
+    
+        self.times = []
     
     def runOnceCustom(self):
         curr_data = self._getDataCustom()
@@ -66,6 +70,20 @@ class DynamicAggregator(Aggregator):
 
         return curr_data is not None
     
+    def fit_model(self, s : DynamicSkeleton):
+        log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements")
+        # Follow the average of the measurements
+        average_matrix = np.nanmean(np.array(s.measurements), axis=0)
+        target = average_matrix[self.mapping,:]
+        self.s12.load_from_numpy(target,s.kps)
+        s.load_from_BODY12(self.s12)
+        s.estimate_confidence()
+        s.estimate_scale()
+        if len(s.measurements) > 1:
+            s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=0.1)
+        else:
+            s.filter(to_predict=True,Q=0.1)
+
     
     
     def _getDataCustom(self):
@@ -119,6 +137,7 @@ class DynamicAggregator(Aggregator):
                 self.dynamic_skeletons.remove(s)
         
         # Hungarian for each camera
+        start = time.time()
         for cam in sk_cameras.keys():    
             sk = sk_cameras[cam]
             log.d("Aggregating " + str(len(sk)) + " measurements from camera "+ cam + "  on " + str(len(self.dynamic_skeletons)) + " models")
@@ -148,7 +167,7 @@ class DynamicAggregator(Aggregator):
                     # if i is fake model, while j is existing measurement -> create a new model and assign it
                     elif i >= len(self.dynamic_skeletons):
                         log.d("No valid model for measurement " + str(i))
-                        new_skeleton = DynamicSkeleton(name=len(self.dynamic_skeletons), max_velocity=self.max_velocity)
+                        new_skeleton = DynamicSkeleton(name=len(self.dynamic_skeletons))
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.timestamp = max(timestamps)
                         self.dynamic_skeletons.append(new_skeleton)
@@ -157,7 +176,7 @@ class DynamicAggregator(Aggregator):
                     # if the chosen model is real and the measure is not fake, but the score is too high -> create a new model to fit that
                     else:
                         log.d("Model " + str(i) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
-                        new_skeleton = DynamicSkeleton(name=len(self.dynamic_skeletons), max_velocity=self.max_velocity)
+                        new_skeleton = DynamicSkeleton(name=len(self.dynamic_skeletons))
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.timestamp = max(timestamps)
                         self.dynamic_skeletons.append(new_skeleton)
@@ -169,31 +188,22 @@ class DynamicAggregator(Aggregator):
                     self.dynamic_skeletons[i].measurements.append(sk[j].person)
                     self.dynamic_skeletons[i].timestamp = max(timestamps)
                     sk[j].queues[0] = self.dynamic_skeletons[i].name
+        stop = time.time()
+        log.d("Time elapsed for hungarian:"+str(stop-start))
+        # Move sequentially the model towards the measurements assigned
+        # [self.fit_model(sk) for sk in self.dynamic_skeletons if sk.measurements]        
         
-        # Move the model towards the measurements assigned
-        for s in self.dynamic_skeletons:
-            log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements")
-            if s.measurements:
-                # Follow the average of the measurements
-                average_matrix = np.nanmean(np.array(s.measurements), axis=0)
-                target = average_matrix[self.mapping,:]
-                self.s12.load_from_numpy(target,s.kps)
-                s.load_from_BODY12(self.s12)
-                s.estimate_confidence()
-                s.estimate_scale()
-                dt = 100#5*(s.timestamp-max(timestamps))/1000
-                if len(s.measurements) > 1:
-                    s.filter([m[self.mapping,:] for m in s.measurements],dt=dt,to_predict=True,Q=0.1)
-                else:
-                    s.filter(dt=dt,to_predict=True,Q=0.1)
-        
+        # move in parallel all the models:
+        start = time.time()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
+            executor.map(self.fit_model, [s for s in self.dynamic_skeletons if s.measurements])
+        stop = time.time()
+        self.times.append(stop-start)
+        log.d("Time elapsed for fitting:"+str(stop-start))
+        log.d("Average time elapsed for fitting:"+str(np.mean(self.times)))
         # This command is only for outputting the input before aggregation
         # Add this if u want to include also the input measurements in the visualization
         # fusion = [{'keypoints': sk.person.tolist(), 'body_id':sk.queues[0]+50} for idx, sk in enumerate(skeletons)]
-        # if fusion:
-        #     print(fusion)
-        #     print([{'keypoints': np.nanmean(np.array(sk.measurements), axis=0).tolist(), 'body_id':sk.name+50} for sk in self.dynamic_skeletons])
-        #     exit()
         # Output only the correct result
         fusion = []
         
