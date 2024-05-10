@@ -26,8 +26,9 @@ class DynamicAggregator(Aggregator):
         self.lsa_treshold = 1
         # self.max_velocity = 2000
         self.timeout = 1000 # ms
-    
         self.times = []
+        self.multisource_qpIK_problems = {}     # problem storage
+        self.name = -1
     
     def runOnceCustom(self):
         curr_data = self._getDataCustom()
@@ -77,7 +78,7 @@ class DynamicAggregator(Aggregator):
         target = average_matrix[self.mapping,:]
         self.s12.load_from_numpy(target,s.kps)
         s.load_from_BODY12(self.s12)
-        s.estimate_confidence()
+        # s.estimate_confidence()
         s.estimate_scale()
         if len(s.measurements) > 1:
             s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=0.1)
@@ -162,23 +163,27 @@ class DynamicAggregator(Aggregator):
                 if W[i,j] > self.lsa_treshold:
                     # if j is fake measurement, while i is right -> no measure detected for skeleton i                    
                     if j >= len(sk):
-                        log.d("No valid measurement detected for model " + str(j))
+                        log.d("No valid measurement detected for model " + str(i))
                 
                     # if i is fake model, while j is existing measurement -> create a new model and assign it
                     elif i >= len(self.dynamic_skeletons):
-                        log.d("No valid model for measurement " + str(i))
-                        new_skeleton = DynamicSkeleton(name=len(self.dynamic_skeletons))
+                        log.d("No valid model for measurement " + str(j))
+                        new_skeleton = DynamicSkeleton(name=self.name+1)
+                        self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.timestamp = max(timestamps)
+                        new_skeleton.multisource_qpIK_problems = self.multisource_qpIK_problems
                         self.dynamic_skeletons.append(new_skeleton)
                         sk[j].queues[0] = self.dynamic_skeletons[i].name
 
                     # if the chosen model is real and the measure is not fake, but the score is too high -> create a new model to fit that
                     else:
                         log.d("Model " + str(i) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
-                        new_skeleton = DynamicSkeleton(name=len(self.dynamic_skeletons))
+                        new_skeleton = DynamicSkeleton(name=self.name+1)
+                        self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.timestamp = max(timestamps)
+                        new_skeleton.multisource_qpIK_problems = self.multisource_qpIK_problems
                         self.dynamic_skeletons.append(new_skeleton)
                         sk[j].queues[0] = self.dynamic_skeletons[i].name
                 
@@ -187,20 +192,50 @@ class DynamicAggregator(Aggregator):
                     log.d("Model " + str(i) + " must be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
                     self.dynamic_skeletons[i].measurements.append(sk[j].person)
                     self.dynamic_skeletons[i].timestamp = max(timestamps)
+                    self.dynamic_skeletons[i].multisource_qpIK_problems = self.multisource_qpIK_problems
                     sk[j].queues[0] = self.dynamic_skeletons[i].name
         stop = time.time()
         log.d("Time elapsed for hungarian:"+str(stop-start))
-        # Move sequentially the model towards the measurements assigned
-        # [self.fit_model(sk) for sk in self.dynamic_skeletons if sk.measurements]        
+        
+        
+        # Clean from false keypoints if there are more than one measurement and is already initialized
+        for s in self.dynamic_skeletons:
+            if len(s.measurements) > 1 and np.any(s._nimble.getPositions() != s.neutral_position):
+                pos = s.to_numpy().reshape(-1,3)
+                mat = np.array([m[self.mapping] for m in s.measurements])
+                for kp in range(mat.shape[1]):
+                    # If there are more than one target
+                    if sum(~np.isnan(mat[:,kp,0])) > 1:
+                        # Remove the fartherst keypoint
+                        to_delete = np.nanargmax([DynamicAggregator.compute_distance(mat[m,kp,:],pos[kp,:]) for m in range(mat.shape[0])])
+                        mat[to_delete,kp,:] = np.nan
+                for dim,m in enumerate(s.measurements):
+                    m[self.mapping] = mat[dim,:,:]
+                    if np.all(np.isnan(m[self.mapping])):
+                        s.measurements.pop(dim)
+
+        
         
         # move in parallel all the models:
         start = time.time()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
-            executor.map(self.fit_model, [s for s in self.dynamic_skeletons if s.measurements])
+        # Move sequentially the model towards the measurements assigned
+        [self.fit_model(sk) for sk in self.dynamic_skeletons if sk.measurements]        
+        
+        # with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
+        #     executor.map(self.fit_model, [s for s in self.dynamic_skeletons if s.measurements])
+            
         stop = time.time()
-        self.times.append(stop-start)
+        if skeletons:
+            self.times.append(stop-start)
         log.d("Time elapsed for fitting:"+str(stop-start))
         log.d("Average time elapsed for fitting:"+str(np.mean(self.times)))
+        
+        
+        # for s in self.dynamic_skeletons:
+        #     # for key in s.multisource_qpIK_problems_to_add.keys():
+        #     #     self.multisource_qpIK_problems[key] = s.multisource_qpIK_problems_to_add[key]
+        #     s.multisource_qpIK_problems_to_add = {}
+        
         # This command is only for outputting the input before aggregation
         # Add this if u want to include also the input measurements in the visualization
         # fusion = [{'keypoints': sk.person.tolist(), 'body_id':sk.queues[0]+50} for idx, sk in enumerate(skeletons)]
