@@ -3,6 +3,10 @@ from .constant import *
 MINIMUM_POINTS_SKELETON = 6
 MINIMUM_POINTS_INSIDE_BOX = 1
 
+# In meters
+MINIMUN_HEIGHT_ANKLE = -0.1
+MAXIMUM_HEIGHT_ANKLE = 0.9
+
 INVALID_JOINTS = (
     Joints.NOSE,
     Joints.LEFT_EAR,

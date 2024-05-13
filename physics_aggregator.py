@@ -24,11 +24,12 @@ class DynamicAggregator(Aggregator):
         self.s12 = Skeleton('COMETH/BODY12.xml')
         self.mapping = [14, 9, 12, 6,  7, 11, 8, 10, 13, 5, 16, 15]
         self.lsa_treshold = 1
-        # self.max_velocity = 2000
+        self.max_velocity = 1
         self.timeout = 1000 # ms
         self.times = []
-        self.multisource_qpIK_problems = {}     # problem storage
+        self.qpIK_problems = {}     # problem storage
         self.name = -1
+        self.smoothing = 100
     
     def runOnceCustom(self):
         curr_data = self._getDataCustom()
@@ -71,8 +72,8 @@ class DynamicAggregator(Aggregator):
 
         return curr_data is not None
     
-    def fit_model(self, s : DynamicSkeleton):
-        log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements")
+    def fit_model(self, s : DynamicSkeleton,dt=100):
+        log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements. (dt="+str(dt)+" s)")
         # Follow the average of the measurements
         average_matrix = np.nanmean(np.array(s.measurements), axis=0)
         target = average_matrix[self.mapping,:]
@@ -81,9 +82,9 @@ class DynamicAggregator(Aggregator):
         # s.estimate_confidence()
         s.estimate_scale()
         if len(s.measurements) > 1:
-            s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=0.1)
+            s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=self.smoothing,dt=dt)
         else:
-            s.filter(to_predict=True,Q=0.1)
+            s.filter(to_predict=True,Q=self.smoothing,dt=dt)
 
     
     
@@ -117,12 +118,20 @@ class DynamicAggregator(Aggregator):
         valid_kps_count = Skeleton_agg.count_valid(skeletons)
 
         # Filter skeletons for kps amount. At the moment done in skeleton retrieval too
-        skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
-        if len(skeletons_valid) == 0:
-            skeletons = []
-        else:
-            skeletons, valid_kps_count = zip(*skeletons_valid) #type:ignore  #result is correct, seems issue #500 of pyrigh
-            
+        skeletons = [s for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
+        # skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
+        # if len(skeletons_valid) == 0:
+        #     skeletons = []
+        # else:
+        #     skeletons, valid_kps_count = zip(*skeletons_valid) #type:ignore  #result is correct, seems issue #500 of pyrigh
+        
+        
+        # Remove the skeletons with ankle under/over a certain height
+        for skel in skeletons:
+            if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+                skel.person[16,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[16,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+                skeletons.remove(skel)
+        
         # At this point I'm "sure" that measurements are noisy but valid -> all allucinations are removed.
         # Building a dictionary where each camera has N valid skeletons
         sk_cameras = {}
@@ -131,11 +140,15 @@ class DynamicAggregator(Aggregator):
                 sk_cameras[s.queues_s[0]] = []        
             sk_cameras[s.queues_s[0]].append(s)
         
+        
         # Delete old measurements
         for s in self.dynamic_skeletons:
             s.measurements = []
-            if max(timestamps)-s.timestamp > self.timeout:
+            # if max(timestamps)-s.timestamp > self.timeout:
+            if max(timestamps)-s.timestamp > len(s.height_history)*100:
+                # print("TIMEOUT:",len(s.height_history)*100,max(timestamps)-s.timestamp )
                 self.dynamic_skeletons.remove(s)
+                # exit()
         
         # Hungarian for each camera
         start = time.time()
@@ -168,22 +181,20 @@ class DynamicAggregator(Aggregator):
                     # if i is fake model, while j is existing measurement -> create a new model and assign it
                     elif i >= len(self.dynamic_skeletons):
                         log.d("No valid model for measurement " + str(j))
-                        new_skeleton = DynamicSkeleton(name=self.name+1)
+                        new_skeleton = DynamicSkeleton(name=self.name+1,max_velocity=self.max_velocity)
                         self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
-                        new_skeleton.timestamp = max(timestamps)
-                        new_skeleton.multisource_qpIK_problems = self.multisource_qpIK_problems
+                        new_skeleton.qpIK_problems = self.qpIK_problems
                         self.dynamic_skeletons.append(new_skeleton)
                         sk[j].queues[0] = self.dynamic_skeletons[i].name
 
                     # if the chosen model is real and the measure is not fake, but the score is too high -> create a new model to fit that
                     else:
                         log.d("Model " + str(i) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
-                        new_skeleton = DynamicSkeleton(name=self.name+1)
+                        new_skeleton = DynamicSkeleton(name=self.name+1,max_velocity=self.max_velocity)
                         self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
-                        new_skeleton.timestamp = max(timestamps)
-                        new_skeleton.multisource_qpIK_problems = self.multisource_qpIK_problems
+                        new_skeleton.qpIK_problems = self.qpIK_problems
                         self.dynamic_skeletons.append(new_skeleton)
                         sk[j].queues[0] = self.dynamic_skeletons[i].name
                 
@@ -191,15 +202,20 @@ class DynamicAggregator(Aggregator):
                 else:
                     log.d("Model " + str(i) + " must be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
                     self.dynamic_skeletons[i].measurements.append(sk[j].person)
-                    self.dynamic_skeletons[i].timestamp = max(timestamps)
-                    self.dynamic_skeletons[i].multisource_qpIK_problems = self.multisource_qpIK_problems
+                    self.dynamic_skeletons[i].qpIK_problems = self.qpIK_problems
                     sk[j].queues[0] = self.dynamic_skeletons[i].name
         stop = time.time()
         log.d("Time elapsed for hungarian:"+str(stop-start))
         
         
-        # Clean from false keypoints if there are more than one measurement and is already initialized
+        
         for s in self.dynamic_skeletons:
+            
+            # Set timestamp
+            s.last_timestamp = s.timestamp
+            s.timestamp = max(timestamps)
+            
+            # Clean from false keypoints if there are more than one measurement and is already initialized
             if len(s.measurements) > 1 and np.any(s._nimble.getPositions() != s.neutral_position):
                 pos = s.to_numpy().reshape(-1,3)
                 mat = np.array([m[self.mapping] for m in s.measurements])
@@ -219,7 +235,7 @@ class DynamicAggregator(Aggregator):
         # move in parallel all the models:
         start = time.time()
         # Move sequentially the model towards the measurements assigned
-        [self.fit_model(sk) for sk in self.dynamic_skeletons if sk.measurements]        
+        [self.fit_model(sk,dt=float((s.timestamp-s.last_timestamp)/1000) if sk.last_timestamp != 0 else 100) for sk in self.dynamic_skeletons if sk.measurements]        
         
         # with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
         #     executor.map(self.fit_model, [s for s in self.dynamic_skeletons if s.measurements])
@@ -231,17 +247,17 @@ class DynamicAggregator(Aggregator):
         log.d("Average time elapsed for fitting:"+str(np.mean(self.times)))
         
         
-        # for s in self.dynamic_skeletons:
-        #     # for key in s.multisource_qpIK_problems_to_add.keys():
-        #     #     self.multisource_qpIK_problems[key] = s.multisource_qpIK_problems_to_add[key]
-        #     s.multisource_qpIK_problems_to_add = {}
-        
+        for sk in self.dynamic_skeletons:
+            d = sk.to_numpy().reshape(-1,3)
+            if d[-2,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1 or d[-2,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+                d[-1,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1  or d[-1,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+                self.dynamic_skeletons.remove(sk)
+                
         # This command is only for outputting the input before aggregation
         # Add this if u want to include also the input measurements in the visualization
         # fusion = [{'keypoints': sk.person.tolist(), 'body_id':sk.queues[0]+50} for idx, sk in enumerate(skeletons)]
         # Output only the correct result
         fusion = []
-        
         for sk in self.dynamic_skeletons:
             con = np.full((18,3),np.nan)
             to_mix = sk.to_numpy().reshape(-1,3)
