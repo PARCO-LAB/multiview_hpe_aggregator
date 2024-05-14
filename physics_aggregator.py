@@ -24,12 +24,12 @@ class DynamicAggregator(Aggregator):
         self.s12 = Skeleton('COMETH/BODY12.xml')
         self.mapping = [14, 9, 12, 6,  7, 11, 8, 10, 13, 5, 16, 15]
         self.lsa_treshold = 1
-        self.max_velocity = 1
-        self.timeout = 1000 # ms
+        self.max_velocity = 2
+        self.timeout = 1500 # ms
         self.times = []
         self.qpIK_problems = {}     # problem storage
         self.name = -1
-        self.smoothing = 100
+        self.smoothing = 0.1
     
     def runOnceCustom(self):
         curr_data = self._getDataCustom()
@@ -81,6 +81,10 @@ class DynamicAggregator(Aggregator):
         s.load_from_BODY12(self.s12)
         # s.estimate_confidence()
         s.estimate_scale()
+        
+        # If the height is more than limits, remove
+        print("Height:",np.mean(s.height_history),np.mean(s.skeleton_from_nimble.height_history))
+        
         if len(s.measurements) > 1:
             s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=self.smoothing,dt=dt)
         else:
@@ -119,13 +123,7 @@ class DynamicAggregator(Aggregator):
 
         # Filter skeletons for kps amount. At the moment done in skeleton retrieval too
         skeletons = [s for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
-        # skeletons_valid = [(s, valid_kps_count[i]) for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
-        # if len(skeletons_valid) == 0:
-        #     skeletons = []
-        # else:
-        #     skeletons, valid_kps_count = zip(*skeletons_valid) #type:ignore  #result is correct, seems issue #500 of pyrigh
-        
-        
+         
         # Remove the skeletons with ankle under/over a certain height
         for skel in skeletons:
             if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
@@ -145,7 +143,8 @@ class DynamicAggregator(Aggregator):
         for s in self.dynamic_skeletons:
             s.measurements = []
             # if max(timestamps)-s.timestamp > self.timeout:
-            if max(timestamps)-s.timestamp > len(s.height_history)*100:
+            print("Timeout for model",s.name,"?",max(timestamps)-s.timestamp,'>',self.timeout)
+            if max(timestamps)-s.timestamp > min(len(s.height_history)*68,self.timeout):
                 # print("TIMEOUT:",len(s.height_history)*100,max(timestamps)-s.timestamp )
                 self.dynamic_skeletons.remove(s)
                 # exit()
@@ -181,7 +180,7 @@ class DynamicAggregator(Aggregator):
                     # if i is fake model, while j is existing measurement -> create a new model and assign it
                     elif i >= len(self.dynamic_skeletons):
                         log.d("No valid model for measurement " + str(j))
-                        new_skeleton = DynamicSkeleton(name=self.name+1,max_velocity=self.max_velocity)
+                        new_skeleton = DynamicSkeleton(name=self.name+1) #,max_velocity=self.max_velocity
                         self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.qpIK_problems = self.qpIK_problems
@@ -191,7 +190,7 @@ class DynamicAggregator(Aggregator):
                     # if the chosen model is real and the measure is not fake, but the score is too high -> create a new model to fit that
                     else:
                         log.d("Model " + str(i) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
-                        new_skeleton = DynamicSkeleton(name=self.name+1,max_velocity=self.max_velocity)
+                        new_skeleton = DynamicSkeleton(name=self.name+1) #,max_velocity=self.max_velocity
                         self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.qpIK_problems = self.qpIK_problems
@@ -211,9 +210,10 @@ class DynamicAggregator(Aggregator):
         
         for s in self.dynamic_skeletons:
             
-            # Set timestamp
-            s.last_timestamp = s.timestamp
-            s.timestamp = max(timestamps)
+            # Set timestamp if there has been a measurement collected
+            if len(s.measurements) > 0:
+                s.last_timestamp = s.timestamp
+                s.timestamp = max(timestamps)
             
             # Clean from false keypoints if there are more than one measurement and is already initialized
             if len(s.measurements) > 1 and np.any(s._nimble.getPositions() != s.neutral_position):
