@@ -130,12 +130,10 @@ class DynamicAggregator(Aggregator):
         skeletons = [s for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
          
         # Remove the skeletons with ankle under/over a certain height
-        # print(len(skeletons))
-        # for skel in skeletons:
-        #     if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-        #         skel.person[16,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[16,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
-        #         skeletons.remove(skel)
-        # print(len(skeletons))
+        for skel in skeletons:
+            if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+                skel.person[16,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[16,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+                skeletons.remove(skel)
         
         # At this point I'm "sure" that measurements are noisy but valid -> all allucinations are removed.
         # Building a dictionary where each camera has N valid skeletons
@@ -257,11 +255,11 @@ class DynamicAggregator(Aggregator):
         log.d("Average time elapsed for fitting:"+str(np.mean(self.times)))
         
         
-        # for sk in self.dynamic_skeletons:
-        #     d = sk.to_numpy().reshape(-1,3)
-        #     if d[-2,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1 or d[-2,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-        #         d[-1,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1  or d[-1,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
-        #         self.dynamic_skeletons.remove(sk)
+        for sk in self.dynamic_skeletons:
+            d = sk.to_numpy().reshape(-1,3)
+            if d[-2,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1 or d[-2,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+                d[-1,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1  or d[-1,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+                self.dynamic_skeletons.remove(sk)
                 
         # This command is only for outputting the input before aggregation
         # Add this if u want to include also the input measurements in the visualization
