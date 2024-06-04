@@ -7,53 +7,44 @@ import argparse
 import configparser
 import logging
 import time
+from typing import Literal
 
 from core import Aggregator
 from communication import MqttCommunication, KafkaCommunication
+from physics_aggregator import DynamicAggregator
 from util import Log
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
+from tap import Tap
+class ArgumentParser(Tap):
+    log: Literal["DEBUG", "INFO", "WARNING", "ERROR", "FATAL"] = "INFO"
+    """Log level of the project"""
+    config : str = "defconfig.ini"
+    """path to configuration file with all settings"""
+    subscriber  : Literal["mqtt", "kafka", "none"] = "none"
+    """source to connect to"""
+    publisher  : Literal["mqtt", "kafka", "none"] = "none"
+    """publisher to publish to"""
+    single: bool = False
+    """Just a single step of the aggregator (useful for space fusion)"""
+    aggregator: Literal["standard", "cometh"] = "cometh"
+    """kind of aggregator."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, underscores_to_dashes=True, **kwargs)
+    
 # Script arguments
-parser = argparse.ArgumentParser(description="BeFine", epilog="Mirco De Marchi & Michele Boldo")
-parser.add_argument("--log",
-                    "-l",
-                    dest="log_lvl",
-                    required=False,
-                    help="log level of the project: DEBUG, INFO, WARNING, ERROR, FATAL",
-                    default="ERROR")
-parser.add_argument("--config",
-                    "-c",
-                    dest="config_file",
-                    required=False,
-                    help="path to configuration file with all settings",
-                    default="defconfig.ini")
-parser.add_argument("--subscriber",
-                    "-sub",
-                    dest="subscriber",
-                    required=False,
-                    help="A string between: [\"mqtt\", \"kafka\", \"none\"]",
-                    default="none")
-parser.add_argument("--publisher",
-                    "-pub",
-                    dest="publisher",
-                    required=False,
-                    help="A string between: [\"mqtt\", \"kafka\", \"none\"]",
-                    default="none")
-parser.add_argument("--single",
-                    dest="single",
-                    default=False,
-                    action="store_true",
-                    help="Just a single step of the aggregator (useful for space fusion)")
+parser = ArgumentParser(description="BeFine", epilog="Mirco De Marchi; Michele Boldo; Stefano Aldegheri; Enrico Martini")
 args = parser.parse_args()
 
 
 def main():
     # Handle args
     # log_lvl = getattr(logging, args.log_lvl.upper(), logging.DEBUG)
-    log_lvl = getattr(logging, args.log_lvl.upper(), logging.ERROR)
+    log_lvl = getattr(logging, args.log.upper(), logging.ERROR)
     log.set_level(log_lvl)
-    config_file = os.path.join(os.path.dirname(__file__), args.config_file)
+    config_file = os.path.join(os.path.dirname(__file__), args.config)
     if not os.path.exists(config_file):
         log.f("Configuration file do not find, exit")
         return
@@ -140,14 +131,28 @@ def main():
         )
 
     # Init aggregator
-    aggregator = Aggregator(
-        subscriber,
-        config["GENERAL"].getint("step-init") if config["GENERAL"]["step-init"] else None,
-        config["GENERAL"].getfloat("window") if config["GENERAL"]["window"] else None,
-        False,
-        publisher,
-        config["GENERAL"].getboolean("debug"), log_lvl
-    )
+    if args.aggregator.lower() == "cometh":
+        aggregator = DynamicAggregator(
+            subscriber,
+            config["GENERAL"].getfloat("step-init") if config["GENERAL"]["step-init"] else None,
+            config["GENERAL"].getfloat("window") if config["GENERAL"]["window"] else None,
+            False,
+            publisher,
+            config["GENERAL"].getboolean("debug"),
+            log_lvl
+        )
+    elif args.aggregator.lower() == "standard":
+        aggregator = Aggregator(
+            subscriber,
+            config["GENERAL"].getint("step-init") if config["GENERAL"]["step-init"] else None,
+            config["GENERAL"].getfloat("window") if config["GENERAL"]["window"] else None,
+            False,
+            publisher,
+            config["GENERAL"].getboolean("debug"),
+            log_lvl
+        )
+    else:
+        raise NotImplementedError("not recognized backbone")
 
     subscriber.set_config_options(
         aggregator, 

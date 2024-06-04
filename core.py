@@ -65,7 +65,10 @@ class Aggregator:
                 json.dump(self.options, fd)
         # TODO: manage options for core operations
 
+    ii = 0
     def _getData(self):
+        self.ii = self.ii + 1
+
         subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
         # subscriber_data is a dict with association topic:skeletons[]
         curr_time_data = subscriber_data
@@ -122,101 +125,31 @@ class Aggregator:
         curr_data = {KEY_MESSAGE: max(timestamps), "con": fusion, "frame_ids": frame_ids}
         return curr_data
     
-    ii = 0
-    def _getDataCustom(self):
-        self.ii = self.ii + 1
-        
-        subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
-        # subscriber_data is a dict with association topic:skeletons[]
-        curr_time_data = subscriber_data
-
-        # if(self.ii == 1):
-        #     print(subscriber_data)
-
-
-        # if no data retrieved, assume there is no data, to halt the program
-        if len(curr_time_data) == 0:
-            return None
-        # self.aggregated_pdu += len(curr_time_data)
-        # print('------')
-        # print(curr_time_data)
-        # print(len(curr_time_data))
-        # if(len(curr_time_data) > 0):
-        #     print()
-        # self.aggregated_pdu += sum([len(curr_time_data[q]) for q in curr_time_data])
-
-        
-        timestamps = self.get_timestamps(curr_time_data)
-        frame_ids = self.get_frame_ids(curr_time_data)
-        skeletons = self.get_skeletons(curr_time_data)
-        log.i(f"==== {len(timestamps)} frames ==== : Aggregation time step {self.curr_time} extracted: {timestamps}")
-        
-        if(len(timestamps) == 0):
-            # no detections available, it means no information from cameras.
-            #  Since the time advancement RELIES on cam data, let's just
-            # preten we have a bad wakeup call, and do nothing 
-            # return
-            # return None
-            return {}
-        # if(self.ii == 100):
-            # print(frame_ids)
-            # print(curr_time_data)
-            # print(len(skeletons))
-            # print(skeletons[0][0].person)
-            # print(skeletons[1][0].person)
-            # print(skeletons[2][0].person)
-            # print(skeletons[3][0].person)
-            # print(skeletons[4][0].person)
-            # exit(1)
-        
-        # well, we have data, maybe reset some flags that keep tracks of
-        
-        # timestamp is ALWAYS the last time checked!
-        # self.step = self.subscriber.last_latency
-        
-        skeletons_np_squashed, skeletons_np_tosquash = Skeleton.divide_single_and_multi(skeletons)
-        skeletons_np_squashed = np.array([s.person for s in skeletons_np_squashed])
-        skeletons_np = skeletons_np_tosquash
-        camera_positions = np.array(list(self.subscriber.camera_positions.values()))
-        
-        spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions, mode=GlobalOption.SpatialFusion.MODE)
-        if(len(skeletons_np_squashed) == 0):
-            skeletons_np_squashed = np.empty(shape=[0, 18, 3])
-        if(len(spatial_fusion) == 0):
-            spatial_fusion = np.empty(shape=[0, 18, 3])
-        else:
-            spatial_fusion = np.array([s.person for s in spatial_fusion])
-        spatial_fusion = np.append(spatial_fusion, skeletons_np_squashed, axis=0)
-        
-        if GlobalOption.TemporalFusion.ENABLE:
-            temporal_fusion = self.fusion.run(spatial_fusion).get_history()
-            fusion = temporal_fusion
-        else:
-            fusion = [{'keypoints': sk.tolist(), 'body_id':idx} for idx, sk in enumerate(spatial_fusion)]
-
-        curr_data = {KEY_MESSAGE: max(timestamps), "con": fusion, "frame_ids": frame_ids}
-        return curr_data
-
     def loopCustom(self, outfile: str):
         killer = GracefulKiller()
         while not killer.kill_now:
             log.d(f"Processing tick number {self.ii}")
-            if not self.runOnceCustom():
+            if not self.runOnce(dump=True):
                 killer.exit_gracefully()
         # temporary dump
         with open(outfile, 'w') as f:
             json.dump(self.dumper, f)
     
-    def runOnceCustom(self):
-        # if self.ii == 136:
-        #     breakpoint()
-        curr_data = self._getDataCustom()
+    def runOnce(self, skip=False, dump=False):
+        if skip:
+            curr_data = None
+        else:
+            curr_data = self._getData()
 
+        if curr_data is None:
+            curr_data = {KEY_MESSAGE: self.curr_time, "con": [], "frame_ids": []}
 
-        # if(self.ii == 100):
-        #     print(curr_data)
-        #     exit(1)
-        if curr_data is not None:
+        if self.publisher:
+            log.d("Publish data in {}".format(self.publisher.publish_info()))
+            self.publisher.publish(curr_data)
+        
+        # dump to file if requested
+        if dump and  curr_data is not None:
             CONTINUOUS_STATE_PARTS = [
                 "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder", 
                 "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", 
@@ -256,21 +189,6 @@ class Aggregator:
             self.dumper.append(msg)
             # if self.ii == 350:
             # print(msg)
-
-        return curr_data is not None
-    
-    def runOnce(self, skip=False):
-        if skip:
-            curr_data = None
-        else:
-            curr_data = self._getData()
-
-        if curr_data is None:
-            curr_data = {KEY_MESSAGE: self.curr_time, "con": [], "frame_ids": []}
-
-        if self.publisher:
-            log.d("Publish data in {}".format(self.publisher.publish_info()))
-            self.publisher.publish(curr_data)
     
     def loop(self, simulate=True):
         self.publish_configuration()

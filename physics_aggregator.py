@@ -23,6 +23,7 @@ class DynamicAggregator(Aggregator):
         self.dynamic_skeletons : List[DynamicSkeleton] = []
         self.s12 = Skeleton('COMETH/BODY12.xml')
         self.mapping = [14, 9, 12, 6,  7, 11, 8, 10, 13, 5, 16, 15]
+        self.mapping = [i - 2 for i in self.mapping]
         self.lsa_treshold = 1
         self.max_velocity = 2
         self.timeout = 1500 # ms
@@ -30,47 +31,51 @@ class DynamicAggregator(Aggregator):
         self.qpIK_problems = {}     # problem storage
         self.name = -1
         self.smoothing = 0.1
+
+        self.delta_time = 68
+
+        log.set_level(log_lvl)
     
-    def runOnceCustom(self):
-        curr_data = self._getDataCustom()
+    # def runOnceCustom(self):
+    #     curr_data = self._getDataCustom()
 
-        if curr_data is not None:
-            CONTINUOUS_STATE_PARTS = [
-                "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder", 
-                "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", 
-                "right_knee", "left_ankle", "right_ankle", "neck"]
+    #     if curr_data is not None:
+    #         CONTINUOUS_STATE_PARTS = [
+    #             "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder", 
+    #             "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", 
+    #             "right_knee", "left_ankle", "right_ankle", "neck"]
             
-            data_con = curr_data["con"]
-            # transform from "con" to "continousState"
-            msg = {
-                "timestamp": curr_data['timestamp'],
-                "kp3d": [],
-                "kp2d": [],
-                "continuousState" : [],
-                # "frame_id": self.current_iter
-                "frame_id": curr_data["frame_ids"][0],
-                "track_ids": [ d['body_id'] for d in data_con]
-            }
-            self.current_iter = self.current_iter+1
-            for d in data_con:
-                person_3d = {}
-                person_2d = {}
-                for i, joint in enumerate(CONTINUOUS_STATE_PARTS):
-                    if(not math.isnan(d['keypoints'][i][0])):
-                        person_3d[joint] = d['keypoints'][i]
-                        person_2d[joint] = json.loads(json.dumps(d['keypoints'][i]))
-                        person_2d[joint][2] = 0.9
+    #         data_con = curr_data["con"]
+    #         # transform from "con" to "continousState"
+    #         msg = {
+    #             "timestamp": curr_data['timestamp'],
+    #             "kp3d": [],
+    #             "kp2d": [],
+    #             "continuousState" : [],
+    #             # "frame_id": self.current_iter
+    #             "frame_id": curr_data["frame_ids"][0],
+    #             "track_ids": [ d['body_id'] for d in data_con]
+    #         }
+    #         self.current_iter = self.current_iter+1
+    #         for d in data_con:
+    #             person_3d = {}
+    #             person_2d = {}
+    #             for i, joint in enumerate(CONTINUOUS_STATE_PARTS):
+    #                 if(not math.isnan(d['keypoints'][i][0])):
+    #                     person_3d[joint] = d['keypoints'][i]
+    #                     person_2d[joint] = json.loads(json.dumps(d['keypoints'][i]))
+    #                     person_2d[joint][2] = 0.9
                 
-                if(len(person_3d.keys()) > 0):
-                    msg["kp3d"].append(person_3d)
-                    msg["kp2d"].append(person_2d)
-            msg['continuousState'] = [
-                [ person[p][:3] if p in person else [] for p in CONTINUOUS_STATE_PARTS ]
-                for person in msg["kp3d"]]
+    #             if(len(person_3d.keys()) > 0):
+    #                 msg["kp3d"].append(person_3d)
+    #                 msg["kp2d"].append(person_2d)
+    #         msg['continuousState'] = [
+    #             [ person[p][:3] if p in person else [] for p in CONTINUOUS_STATE_PARTS ]
+    #             for person in msg["kp3d"]]
 
-            self.dumper.append(msg)
+    #         self.dumper.append(msg)
 
-        return curr_data is not None
+    #     return curr_data is not None
     
     def fit_model(self, s : DynamicSkeleton,dt=100):
         log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements. (dt="+str(dt)+" s)")
@@ -83,7 +88,7 @@ class DynamicAggregator(Aggregator):
         s.estimate_scale()
         
         # If the height is more than limits, remove
-        print("Height:",np.mean(s.height_history),np.mean(s.skeleton_from_nimble.height_history))
+        log.d(f"Height: {np.mean(s.height_history)} {np.mean(s.skeleton_from_nimble.height_history)}")
         
         if len(s.measurements) > 1:
             s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=self.smoothing,dt=dt)
@@ -92,7 +97,7 @@ class DynamicAggregator(Aggregator):
 
     
     
-    def _getDataCustom(self):
+    def _getData(self):
         # self.ii = self.ii + 1
         
         subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
@@ -125,10 +130,12 @@ class DynamicAggregator(Aggregator):
         skeletons = [s for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
          
         # Remove the skeletons with ankle under/over a certain height
-        for skel in skeletons:
-            if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-                skel.person[16,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[16,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
-                skeletons.remove(skel)
+        # print(len(skeletons))
+        # for skel in skeletons:
+        #     if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+        #         skel.person[16,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[16,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+        #         skeletons.remove(skel)
+        # print(len(skeletons))
         
         # At this point I'm "sure" that measurements are noisy but valid -> all allucinations are removed.
         # Building a dictionary where each camera has N valid skeletons
@@ -143,8 +150,8 @@ class DynamicAggregator(Aggregator):
         for s in self.dynamic_skeletons:
             s.measurements = []
             # if max(timestamps)-s.timestamp > self.timeout:
-            print("Timeout for model",s.name,"?",max(timestamps)-s.timestamp,'>',self.timeout)
-            if max(timestamps)-s.timestamp > min(len(s.height_history)*68,self.timeout):
+            log.i(f'Timeout for model {s.name} ? {max(timestamps)-s.timestamp}, > {self.timeout}')
+            if max(timestamps)-s.timestamp > min(len(s.height_history)*self.delta_time,self.timeout):
                 # print("TIMEOUT:",len(s.height_history)*100,max(timestamps)-s.timestamp )
                 self.dynamic_skeletons.remove(s)
                 # exit()
@@ -153,7 +160,7 @@ class DynamicAggregator(Aggregator):
         start = time.time()
         for cam in sk_cameras.keys():    
             sk = sk_cameras[cam]
-            log.d("Aggregating " + str(len(sk)) + " measurements from camera "+ cam + "  on " + str(len(self.dynamic_skeletons)) + " models")
+            log.d(f"Aggregating {len(sk)} measurements from camera {cam} on {len(self.dynamic_skeletons)} models")
             # define weight matrix
             size = max(len(sk),len(self.dynamic_skeletons))
             W = np.full((size,size),np.nan)
@@ -235,7 +242,10 @@ class DynamicAggregator(Aggregator):
         # move in parallel all the models:
         start = time.time()
         # Move sequentially the model towards the measurements assigned
-        [self.fit_model(sk,dt=float((s.timestamp-s.last_timestamp)/1000) if sk.last_timestamp != 0 else 100) for sk in self.dynamic_skeletons if sk.measurements]        
+        for sk in self.dynamic_skeletons:
+            if sk.measurements:
+                dt = float((s.timestamp-s.last_timestamp)/1000) if sk.last_timestamp != 0 else 100
+                self.fit_model(sk,dt=dt)
         
         # with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
         #     executor.map(self.fit_model, [s for s in self.dynamic_skeletons if s.measurements])
@@ -247,11 +257,11 @@ class DynamicAggregator(Aggregator):
         log.d("Average time elapsed for fitting:"+str(np.mean(self.times)))
         
         
-        for sk in self.dynamic_skeletons:
-            d = sk.to_numpy().reshape(-1,3)
-            if d[-2,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1 or d[-2,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-                d[-1,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1  or d[-1,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
-                self.dynamic_skeletons.remove(sk)
+        # for sk in self.dynamic_skeletons:
+        #     d = sk.to_numpy().reshape(-1,3)
+        #     if d[-2,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1 or d[-2,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+        #         d[-1,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1  or d[-1,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+        #         self.dynamic_skeletons.remove(sk)
                 
         # This command is only for outputting the input before aggregation
         # Add this if u want to include also the input measurements in the visualization
