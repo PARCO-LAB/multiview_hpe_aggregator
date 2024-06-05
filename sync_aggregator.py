@@ -8,6 +8,7 @@ from typing import List, Literal, Optional
 from core import Aggregator
 # from communication import JsonCommunication, KafkaCommunication, MqttCommunication, BasicJsonCommunication
 from communication import BasicJsonCommunication
+from physics_aggregator import DynamicAggregator
 from util import Log
 
 from tap import Tap
@@ -76,7 +77,7 @@ def main():
 
     # Init aggregator
     log.i("Aggregator type: {}".format("single person" if False else "multi person"))
-    aggregator = Aggregator(
+    aggregator = DynamicAggregator(
         json_communication,
         config["GENERAL"].getfloat("step-init") if config["GENERAL"]["step-init"] else None,
         config["GENERAL"].getfloat("window") if config["GENERAL"]["window"] else None,

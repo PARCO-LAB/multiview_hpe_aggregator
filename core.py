@@ -163,7 +163,6 @@ class Aggregator:
             
             data_con = curr_data["con"]
             # transform from "con" to "continousState"
-            print(curr_data)
             msg = {
                 "timestamp": curr_data['timestamp'],
                 "kp3d": [],
