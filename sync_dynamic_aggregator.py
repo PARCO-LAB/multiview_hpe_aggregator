@@ -34,12 +34,17 @@ class Publisher:
     def publish(any):
         print(any)
         pass
-class Test:
+class FakePublisher:
     publisher: Publisher
     def __init__(self) -> None:
         self.publisher = Publisher()
     def set_config_options(*any):
         pass
+    def publish_info(any):
+        pass
+    def publish(any, any2):
+        pass
+
 
 def main():
     # Handle args
@@ -69,7 +74,7 @@ def main():
 
 
     if communication_class is not None:
-        communication = Test()
+        communication = FakePublisher()
 
     # Init aggregator
     log.i("Aggregator type: {}".format("single person" if False else "multi person"))

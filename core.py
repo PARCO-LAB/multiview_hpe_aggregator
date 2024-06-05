@@ -136,12 +136,14 @@ class Aggregator:
             json.dump(self.dumper, f)
     
     def runOnce(self, skip=False, dump=False):
+        gathered_data = True
         if skip:
             curr_data = None
         else:
             curr_data = self._getData()
 
         if curr_data is None:
+            gathered_data = False
             curr_data = {KEY_MESSAGE: self.curr_time, "con": [], "frame_ids": []}
 
         if self.publisher:
@@ -189,6 +191,7 @@ class Aggregator:
             self.dumper.append(msg)
             # if self.ii == 350:
             # print(msg)
+        return gathered_data
     
     def loop(self, simulate=True):
         self.publish_configuration()
