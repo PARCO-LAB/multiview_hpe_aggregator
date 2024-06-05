@@ -153,19 +153,25 @@ class Aggregator:
         # dump to file if requested
         if dump and  curr_data is not None:
             CONTINUOUS_STATE_PARTS = [
-                "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder", 
+                "nose", "left_ear", "right_ear", "left_shoulder", "right_shoulder", 
                 "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", 
                 "right_knee", "left_ankle", "right_ankle", "neck"]
+            # CONTINUOUS_STATE_PARTS = [
+            #     "nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder", 
+            #     "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee", 
+            #     "right_knee", "left_ankle", "right_ankle", "neck"]
             
             data_con = curr_data["con"]
             # transform from "con" to "continousState"
+            print(curr_data)
             msg = {
                 "timestamp": curr_data['timestamp'],
                 "kp3d": [],
                 "kp2d": [],
                 "continuousState" : [],
-                # "frame_id": self.current_iter
-                "frame_id": curr_data["frame_ids"][0]
+                "frame_id": self.current_iter,
+                # "frame_id": curr_data["frame_ids"][0]
+                "track_ids": [ d['body_id'] for d in data_con]
             }
             self.current_iter = self.current_iter+1
             for d in data_con:

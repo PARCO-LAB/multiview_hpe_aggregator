@@ -237,7 +237,7 @@ class DynamicAggregator(Aggregator):
 
         
         
-        # move in parallel all the models:
+        # move all the models:
         start = time.time()
         # Move sequentially the model towards the measurements assigned
         for sk in self.dynamic_skeletons:
@@ -245,6 +245,7 @@ class DynamicAggregator(Aggregator):
                 dt = float((s.timestamp-s.last_timestamp)/1000) if sk.last_timestamp != 0 else 100
                 self.fit_model(sk,dt=dt)
         
+        # Parallel version (#TODO there may be a little bit of race contition on the dictionary lol)
         # with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
         #     executor.map(self.fit_model, [s for s in self.dynamic_skeletons if s.measurements])
             
@@ -261,11 +262,13 @@ class DynamicAggregator(Aggregator):
                 d[-1,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1  or d[-1,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
                 self.dynamic_skeletons.remove(sk)
                 
-        # This command is only for outputting the input before aggregation
-        # Add this if u want to include also the input measurements in the visualization
-        # fusion = [{'keypoints': sk.person.tolist(), 'body_id':sk.queues[0]+50} for idx, sk in enumerate(skeletons)]
-        # Output only the correct result
         fusion = []
+        # This command is only for outputting the input before aggregation
+        # Add this if u want to include also the input measurements in the visualization 
+        # fusion = [{'keypoints': sk.person.tolist(), 'body_id':sk.queues[0]+50} for idx, sk in enumerate(skeletons)]
+        # or Output only the correct result
+        
+        
         for sk in self.dynamic_skeletons:
             con = np.full((18,3),np.nan)
             to_mix = sk.to_numpy().reshape(-1,3)
