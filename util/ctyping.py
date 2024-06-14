@@ -5,10 +5,10 @@ import sys
 if sys.version_info[1] >= 11:
     IS_PYTHON_311 = True
 
+from typing import Dict, List, Tuple, Any, Literal, Annotated, TypeVar, Type, TypedDict
 if IS_PYTHON_311:
-    from typing import Dict, List, Tuple, Any, Literal, Annotated, TypeVar, Type, Self
+    from typing import Self
 else:
-    from typing import Dict, List, Tuple, Any, Literal, Annotated, TypeVar, Type
     Self = TypeVar('Self')
 
 import numpy.typing as npt
@@ -102,3 +102,12 @@ People=List[SkeletonSingle]
 T=TypeVar('T')
 TNP=TypeVar('TNP', bound=np.generic, covariant=True)
 Array1=Annotated[npt.NDArray[TNP], Literal[18, 3]]
+
+class SingleAggregatedPerson(TypedDict, total=False):
+    keypoints: List[List[float]]
+    body_id: str
+
+class AggregatorData(TypedDict, total=False):
+    timestamp : int
+    con : List[SingleAggregatedPerson]
+    frame_ids: List[int]

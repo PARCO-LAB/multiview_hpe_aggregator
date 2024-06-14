@@ -18,8 +18,8 @@ log = Log(__name__, enable_console=True, enable_file=False)
 
 class DynamicAggregator(Aggregator):
     
-    def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG):
-        super().__init__(subscriber, step, window, single_person, publisher, debug, log_lvl)
+    def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG, enable_tracker=False):
+        super().__init__(subscriber, step, window, single_person, publisher, debug, log_lvl, enable_tracker)
         self.dynamic_skeletons : List[DynamicSkeleton] = []
         self.s12 = Skeleton('COMETH/BODY12.xml')
         self.mapping = [14, 9, 12, 6,  7, 11, 8, 10, 13, 5, 16, 15]

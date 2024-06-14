@@ -30,6 +30,8 @@ class ArgumentParser(Tap):
     """Just a single step of the aggregator (useful for space fusion)"""
     aggregator: Literal["standard", "cometh"] = "cometh"
     """kind of aggregator."""
+    enable_filter: bool = False
+    """enable FLK filtering at the end of the pipeline"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, underscores_to_dashes=True, **kwargs)
@@ -110,7 +112,8 @@ def main():
         config["SUBSCRIBE-COMMUNICATION"]["username"],
         config["SUBSCRIBE-COMMUNICATION"]["password"],
         None,
-        config["GENERAL"].getboolean("debug"), log_lvl
+        config["GENERAL"].getboolean("debug"),
+        log_lvl
     )
 
     publisher = None
@@ -124,10 +127,10 @@ def main():
             config["PUBLISH-COMMUNICATION"]["username"],
             config["PUBLISH-COMMUNICATION"]["password"][1:-1],
             config["PUBLISH-COMMUNICATION"]["topic"] or "/aggregator",
-            config["GENERAL"].getboolean("debug"), log_lvl,
+            config["GENERAL"].getboolean("debug"),
+            log_lvl,
             config["PUBLISH-COMMUNICATION"]["protocol"],
             config["PUBLISH-COMMUNICATION"]["sasl_mechanism"]
-
         )
 
     # Init aggregator
@@ -139,7 +142,8 @@ def main():
             False,
             publisher,
             config["GENERAL"].getboolean("debug"),
-            log_lvl
+            log_lvl,
+            args.enable_filter
         )
     elif args.aggregator.lower() == "standard":
         aggregator = Aggregator(
@@ -149,7 +153,8 @@ def main():
             False,
             publisher,
             config["GENERAL"].getboolean("debug"),
-            log_lvl
+            log_lvl,
+            args.enable_filter
         )
     else:
         raise NotImplementedError("not recognized backbone")

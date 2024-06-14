@@ -7,7 +7,7 @@ import logging
 import sys
 # HORRIBLE HACK, but need to get modules to work
 sys.path.insert(1, os.path.join(sys.path[0], '..'))
-from communication import JsonCommunication, KafkaCommunication, MqttCommunication
+from communication import KafkaCommunication, MqttCommunication
 from util import Log
 
 import time
@@ -350,18 +350,29 @@ def main():
             "stabilization_matrix" : m
         }
 
+        j = []
+        # with open(file, 'r') as fd:
+        #     for line in fd:
+        #         current_line = json.loads(line)
+        #         # go into milliseconds
+        #         current_line["timestamp"] /= 1000000
+        #         messages.append({
+        #             "topic": topic,
+        #             "data": current_line
+        #         })
+        #         j.append(current_line)
+        #     # j = json.load(fd)
         with open(file, 'r') as fd:
-            j = []
-            for line in fd:
-                current_line = json.loads(line)
+            data = json.load(fd)
+            for current_line in data:
                 # go into milliseconds
-                current_line["timestamp"] /= 1000000
+                # current_line["timestamp"] /= 1000000
                 messages.append({
                     "topic": topic,
                     "data": current_line
                 })
                 j.append(current_line)
-            # j = json.load(fd)
+
 
     # we have all the messages, sort by timestamp for the subsequent publishing phase
     messages = sorted(messages, key=lambda x: x["data"]["timestamp"])
@@ -369,8 +380,8 @@ def main():
     start_time = 0
     end_time = 1
 
-    start_time = 0.5
-    end_time = 0.7
+    # start_time = 0.5
+    # end_time = 0.7
 
     index_start_time = int(len(messages)*start_time)
     index_end_time = int(len(messages)*end_time)
@@ -400,10 +411,12 @@ def main():
                 # not enough time is passed!
                 time.sleep(0.005)
             # now we can safely publish
-            d = people_to_array(m['topic'], m['data']['people'])
+            # d = people_to_array(m['topic'], m['data']['people'])
+            # print(m['topic'])
+            # print(m['data']['continuousState'])
             msg = {
-                'continuousState': d,
-                'frame_id': m['data']['i'],
+                'continuousState': m['data']['continuousState'],
+                'frame_id': m['data']['frame_id'],
                 'timestamp': m['data']['timestamp'],
                 'timestamp_pub': m['data']['timestamp']
             }

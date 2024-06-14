@@ -23,6 +23,8 @@ class ArgumentParser(Tap):
     """path to configuration file with all settings"""
     output: str = "aggregator.json"
     """Output path for aggregator data"""
+    enable_filter: bool = False
+    """Enable FLK filtering"""
 
 parser = ArgumentParser()
 args = parser.parse_args()
@@ -85,7 +87,8 @@ def main():
         False,
         communication,
         config["GENERAL"].getboolean("debug"),
-        logging.getLevelName(args.log)
+        logging.getLevelName(args.log),
+        args.enable_filter
     )
 
     communication.set_config_options(aggregator, config["SUBSCRIBE-COMMUNICATION"]["options-topic"], config["SUBSCRIBE-COMMUNICATION"]["options-path"])
