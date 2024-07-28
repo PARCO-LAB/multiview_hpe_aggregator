@@ -20,12 +20,19 @@ log = Log(__name__, enable_console=True, enable_file=False)
 KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed03": [17.0701447991371,-4.25009758735774,3.14751214518141],
     "befine/jetsonzed04": [17.157,-1.89673322468493,3.15085931843334],
-    "befine/jetsonzed06": [6.749,0.01,3.016],
-    "befine/jetsonzed05": [3.639,-0.045,3.08895724423956],
-    "befine/jetsonzed07": [-0.352,-3.514,3.342],
-    "befine/jetsonzed08": [4.488,-4.7138539119511,3.01338684304261],
-    "befine/jetsonzed09": [8.30189392991714,-4.38010161040754,2.97858653340457]
+    # "befine/jetsonzed06": [6.749,0.01,3.016],
+    # "befine/jetsonzed05": [3.639,-0.045,3.08895724423956],
+    # "befine/jetsonzed07": [-0.352,-3.514,3.342],
+    # "befine/jetsonzed08": [4.488,-4.7138539119511,3.01338684304261],
+    # "befine/jetsonzed09": [8.30189392991714,-4.38010161040754,2.97858653340457]
+    "befine/jetsonzed05": [6.85693131461721, -0.16168254420088, 3.14243570469336],
+    "befine/jetsonzed06": [3.78693704621970, 0.13764497148786, 3.04722932307978],
+    "befine/jetsonzed07": [0.27765, -3.6523, 3.1109],
+    "befine/jetsonzed08": [4.42558361466971,-4.74630257297517,3.05520001610855],
+    "befine/jetsonzed09": [8.29699236830761,-4.44405131403057,3.13516779540874]
 }
+
+ENABLE_PATH_FOR_ICE = True
 
 class MqttCommunication:
     def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=False, log_lvl=logging.DEBUG,
@@ -40,7 +47,9 @@ class MqttCommunication:
         self.mqttc.on_subscribe = self.on_subscribe
         self.mqttc.on_log = self.on_log
         self.mqttc.username_pw_set(username=username, password=password)
-        self.subscribe_topics = topics
+        self.subscribe_topics = [
+        (t[0] + ('/3d' if ENABLE_PATH_FOR_ICE else ''), t[1])
+        for t in topics] if topics is not None else None
         self.mqttc.connect(uri, port)
         self.publish_topic = publish_topic
 
@@ -50,7 +59,8 @@ class MqttCommunication:
         self.prev_times = []
         self.queues = []
         self.received_pdus = []
-        for i, (t, _) in enumerate(topics or []):
+        for i, (t_old, _) in enumerate(topics or []):
+            t = t_old + ('/3d' if ENABLE_PATH_FOR_ICE else '')
             self.topics[t] = i
             self.topics_from_idx[i] = t
             if t in KNOWN_CAMERA_POSITIONS:
@@ -126,6 +136,7 @@ class MqttCommunication:
             self.mqttc.subscribe(self.subscribe_topics)
 
     def on_message(self, mqttc, obj, msg):
+        log.d("Message received: {}".format(msg))
         if(self.fn_onmessage is not None):
             self.fn_onmessage(mqttc, obj, msg)
             return
