@@ -63,6 +63,11 @@ parser.add_argument("--publisher",
                     required=False,
                     help="A string between: [\"mqtt\", \"kafka\", \"none\"]",
                     default="none")
+parser.add_argument("--patch",
+                    default=False,
+                    action="store_true",
+                    help="Patch the skeleton because the wrong format (ear included)")
+
 parser.add_argument("--extrinsics",
         help="The extrinsic to publish rototranslation information ",
         nargs='+',
@@ -302,7 +307,7 @@ def main():
             config["PUBLISH-COMMUNICATION"]["broker-ip"],
             config["PUBLISH-COMMUNICATION"].getint("port"),
             get_auth(config["PUBLISH-COMMUNICATION"]),
-            config["PUBLISH-COMMUNICATION"]["clientid"],
+            config["PUBLISH-COMMUNICATION"]["clientid"] + '-test',
             config["PUBLISH-COMMUNICATION"]["username"],
             config["PUBLISH-COMMUNICATION"]["password"],
             config["PUBLISH-COMMUNICATION"]["topic"] or "/aggregator",
@@ -414,8 +419,14 @@ def main():
             # d = people_to_array(m['topic'], m['data']['people'])
             # print(m['topic'])
             # print(m['data']['continuousState'])
+            cstate = m['data']['continuousState']
+            if args.patch:
+                cstate = [
+                    [c[idx] for idx in [0,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]] for c in cstate
+                ]
             msg = {
-                'continuousState': m['data']['continuousState'],
+                # 'continuousState': m['data']['continuousState'],
+                'continuousState': cstate,
                 'frame_id': m['data']['frame_id'],
                 'timestamp': m['data']['timestamp'],
                 'timestamp_pub': m['data']['timestamp']

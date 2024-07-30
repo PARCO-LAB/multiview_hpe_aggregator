@@ -5,6 +5,7 @@ import configparser
 import logging
 from typing import List, Literal, Optional
 
+from communication.mqtt_communication import MqttCommunication
 from core import Aggregator
 from physics_aggregator import DynamicAggregator
 # from communication import JsonCommunication, KafkaCommunication, MqttCommunication, BasicJsonCommunication
@@ -76,7 +77,21 @@ def main():
 
 
     if communication_class is not None:
-        communication = FakePublisher()
+        # communication = FakePublisher()
+        communication = MqttCommunication(
+            None,
+            config["PUBLISH-COMMUNICATION"]["broker-ip"],
+            config["PUBLISH-COMMUNICATION"].getint("port"),
+            False,
+            config["PUBLISH-COMMUNICATION"]["clientid"],
+            config["PUBLISH-COMMUNICATION"]["username"],
+            config["PUBLISH-COMMUNICATION"]["password"][1:-1],
+            config["PUBLISH-COMMUNICATION"]["topic"] or "/aggregator",
+            config["GENERAL"].getboolean("debug"),
+            log_lvl,
+            config["PUBLISH-COMMUNICATION"]["protocol"],
+            config["PUBLISH-COMMUNICATION"]["sasl_mechanism"]
+        )
 
     # Init aggregator
     log.i("Aggregator type: {}".format("single person" if False else "multi person"))
@@ -91,7 +106,7 @@ def main():
         args.enable_filter
     )
 
-    communication.set_config_options(aggregator, config["SUBSCRIBE-COMMUNICATION"]["options-topic"], config["SUBSCRIBE-COMMUNICATION"]["options-path"])
+    # communication.set_config_options(aggregator, config["SUBSCRIBE-COMMUNICATION"]["options-topic"], config["SUBSCRIBE-COMMUNICATION"]["options-path"])
 
     # Run the system
     aggregator.loopCustom(args.output)

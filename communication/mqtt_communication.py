@@ -32,7 +32,7 @@ KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed09": [8.29699236830761,-4.44405131403057,3.13516779540874]
 }
 
-ENABLE_PATH_FOR_ICE = True
+ENABLE_PATCH_FOR_ICE = False
 
 class MqttCommunication:
     def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=False, log_lvl=logging.DEBUG,
@@ -47,9 +47,15 @@ class MqttCommunication:
         self.mqttc.on_subscribe = self.on_subscribe
         self.mqttc.on_log = self.on_log
         self.mqttc.username_pw_set(username=username, password=password)
-        self.subscribe_topics = [
-        (t[0] + ('/3d' if ENABLE_PATH_FOR_ICE else ''), t[1])
-        for t in topics] if topics is not None else None
+        
+        if ENABLE_PATCH_FOR_ICE:    
+            self.subscribe_topics = [
+            (t[0] + '/3d', t[1])
+            for t in topics] if topics is not None else None
+        else:
+            self.subscribe_topics = [
+            (t[0], t[1])
+            for t in topics] if topics is not None else None
         self.mqttc.connect(uri, port)
         self.publish_topic = publish_topic
 
@@ -60,7 +66,8 @@ class MqttCommunication:
         self.queues = []
         self.received_pdus = []
         for i, (t_old, _) in enumerate(topics or []):
-            t = t_old + ('/3d' if ENABLE_PATH_FOR_ICE else '')
+            topic_to_connect = t_old + ('/3d' if ENABLE_PATCH_FOR_ICE else '')
+            t = topic_to_connect
             self.topics[t] = i
             self.topics_from_idx[i] = t
             if t in KNOWN_CAMERA_POSITIONS:

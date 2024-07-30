@@ -16,13 +16,20 @@ import time
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
+# the REAL mapping is -2 index behind because conventions missing l/r eyes
+LANKLE_IDX=15-2
+RANKLE_IDX=16-2
+
 class DynamicAggregator(Aggregator):
     
     def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG, enable_tracker=False):
         super().__init__(subscriber, step, window, single_person, publisher, debug, log_lvl, enable_tracker)
         self.dynamic_skeletons : List[DynamicSkeleton] = []
         self.s12 = Skeleton('COMETH/BODY12.xml')
+        # mapping intended (need to be verified THOUROUGHLY) as found in dynamic skeleton
+        # ['RKnee', 'LWrist', 'RHip', 'RShoulder',  'LElbow', 'LHip', 'RElbow', 'RWrist', 'LKnee', 'LShoulder', 'RAnkle', 'LAnkle']
         self.mapping = [14, 9, 12, 6,  7, 11, 8, 10, 13, 5, 16, 15]
+        # the REAL mapping is -2 index behind because conventions missing l/r eyes
         self.mapping = [i - 2 for i in self.mapping]
         self.lsa_treshold = 1
         self.max_velocity = 2
@@ -131,8 +138,8 @@ class DynamicAggregator(Aggregator):
          
         # Remove the skeletons with ankle under/over a certain height
         for skel in skeletons:
-            if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-                skel.person[16,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[16,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+            if skel.person[LANKLE_IDX,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[LANKLE_IDX,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+                skel.person[RANKLE_IDX,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[RANKLE_IDX,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
                 skeletons.remove(skel)
         
         # At this point I'm "sure" that measurements are noisy but valid -> all allucinations are removed.
