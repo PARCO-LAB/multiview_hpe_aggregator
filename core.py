@@ -8,11 +8,16 @@ import logging
 import math
 import os
 import time
+from typing import Optional
 
 import numpy as np
 
 # from communication import MqttCommunication, KafkaCommunication
 from communication import BasicJsonCommunication
+
+from filter._base_types import Detection
+from filter.flk import FLKFilter
+from filter.tracker import MaeveTracker, PersonTrackFactory
 
 from fusion import SpatialFusion, TemporalFusion, SpatialFusionLog
 from skeleton import Skeleton
@@ -22,16 +27,21 @@ from util.constant import Joints
 
 from util.ctyping import *
 
+
 log = Log(__name__, enable_console=True, enable_file=False)
 
 if not os.path.exists(RESULTS_FOLDER):
     os.mkdir(RESULTS_FOLDER)
 
+
+
 class Aggregator:
     dumper: List[Any] = []
     current_iter: int = 0
+    tracker: Optional[MaeveTracker]
+
     """Aggregator main class"""
-    def __init__(self, subscriber : BasicJsonCommunication, step=None, window=None, single_person=False, publisher:typing.Optional[typing.Union[BasicJsonCommunication, BasicJsonCommunication]]=None, debug=True, log_lvl=logging.DEBUG):
+    def __init__(self, subscriber : BasicJsonCommunication, step=None, window=None, single_person=False, publisher:typing.Optional[typing.Union[BasicJsonCommunication, BasicJsonCommunication]]=None, debug=True, log_lvl=logging.DEBUG, enable_tracker=False):
         self.subscriber = subscriber
         self.publisher = publisher
         self.wakeup_time = step or 60.0
@@ -48,6 +58,8 @@ class Aggregator:
         log.set_level(log_lvl)
         SpatialFusionLog.set_level(log_lvl)
         self.options = None
+
+        self.tracker = MaeveTracker(ptf = PersonTrackFactory(FLKFilter(18))) if enable_tracker else None
 
     def publish_configuration(self):
         """ publish the current config """
@@ -66,7 +78,7 @@ class Aggregator:
         # TODO: manage options for core operations
 
     ii = 0
-    def _getData(self):
+    def _getData(self) -> AggregatorData:
         self.ii = self.ii + 1
 
         # subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
@@ -146,6 +158,18 @@ class Aggregator:
         if curr_data is None or curr_data == {}:
             gathered_data = False
             curr_data = {KEY_MESSAGE: self.curr_time, "con": [], "frame_ids": []}
+
+        if self.tracker is not None:
+            detections = curr_data["con"]
+            # for data in curr_data["con"]
+            tracks = self.tracker.update_tracks(detections)
+            # add the detection only if it is valid
+            detections_to_sub = []
+            for t in tracks:
+                person_filtered = t.filter_detection()
+                if(sum([len(d) for d in person_filtered["keypoints"]]) > 0):
+                    detections_to_sub.append(person_filtered)
+            curr_data["con"] = detections_to_sub
 
         if self.publisher:
             log.d("Publish data in {}".format(self.publisher.publish_info()))
