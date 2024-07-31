@@ -69,7 +69,8 @@ class Aggregator:
     def _getData(self):
         self.ii = self.ii + 1
 
-        subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
+        # subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
+        subscriber_data = self.subscriber.get_skeletons_interval_timestamp(self.curr_time, self.window_to_select)
         # subscriber_data is a dict with association topic:skeletons[]
         curr_time_data = subscriber_data
         
@@ -109,9 +110,9 @@ class Aggregator:
         
         spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions, mode=GlobalOption.SpatialFusion.MODE)
         if(len(skeletons_np_squashed) == 0):
-            skeletons_np_squashed = np.empty(shape=[0, 18, 3])
+            skeletons_np_squashed = np.empty(shape=[0, 16, 3])
         if(len(spatial_fusion) == 0):
-            spatial_fusion = np.empty(shape=[0, 18, 3])
+            spatial_fusion = np.empty(shape=[0, 16, 3])
         else:
             spatial_fusion = np.array([s.person for s in spatial_fusion])
         spatial_fusion = np.append(spatial_fusion, skeletons_np_squashed, axis=0)
@@ -142,7 +143,7 @@ class Aggregator:
         else:
             curr_data = self._getData()
 
-        if curr_data is None:
+        if curr_data is None or curr_data == {}:
             gathered_data = False
             curr_data = {KEY_MESSAGE: self.curr_time, "con": [], "frame_ids": []}
 
@@ -163,7 +164,6 @@ class Aggregator:
             
             data_con = curr_data["con"]
             # transform from "con" to "continousState"
-            print(curr_data)
             msg = {
                 "timestamp": curr_data['timestamp'],
                 "kp3d": [],

@@ -4,8 +4,8 @@ MINIMUM_POINTS_SKELETON = 6
 MINIMUM_POINTS_INSIDE_BOX = 1
 
 # In meters
-MINIMUN_HEIGHT_ANKLE = -0.1
-MAXIMUM_HEIGHT_ANKLE = 0.9
+MINIMUN_HEIGHT_ANKLE = -999999#-0.1
+MAXIMUM_HEIGHT_ANKLE = 9999999#0.9
 
 INVALID_JOINTS = (
     Joints.NOSE,
@@ -41,7 +41,7 @@ class SpatialFusion:
         Joints.RIGHT_SHOULDER,
         Joints.RIGHT_HIP,
         Joints.LEFT_HIP,
-        Joints.MID_HIP,
+        # Joints.MID_HIP,
     )
 
 class TemporalFusion:

@@ -100,19 +100,22 @@ class DynamicAggregator(Aggregator):
     def _getData(self):
         # self.ii = self.ii + 1
         
-        subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
+        # subscriber_data = self.subscriber.get_skeletons_interval(self.curr_time, self.window_to_select)
+        subscriber_data = self.subscriber.get_skeletons_interval_timestamp(self.curr_time, self.window_to_select)
         # subscriber_data is a dict with association topic:skeletons[]
         curr_time_data = subscriber_data
+
 
         # if no data retrieved, assume there is no data, to halt the program
         if len(curr_time_data) == 0:
             return None
 
         timestamps = self.get_timestamps(curr_time_data)
+        print(timestamps)
         frame_ids = self.get_frame_ids(curr_time_data)
         skeletons = self.get_skeletons(curr_time_data)
         log.i(f"==== {len(timestamps)} frames ==== : Aggregation time step {self.curr_time} extracted: {timestamps}")
-                
+        # print(curr_time_data)
         if(len(timestamps) == 0):
             # no detections available, it means no information from cameras.
             #  Since the time advancement RELIES on cam data, let's just
@@ -122,6 +125,7 @@ class DynamicAggregator(Aggregator):
 
         skeletons = [s[0] for s in skeletons]
 
+
         # # At this point, there is at least one skeleton
         skeletons = SpatialFusion.remove_infinity(skeletons)
         valid_kps_count = Skeleton_agg.count_valid(skeletons)
@@ -129,10 +133,13 @@ class DynamicAggregator(Aggregator):
         # Filter skeletons for kps amount. At the moment done in skeleton retrieval too
         skeletons = [s for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
          
+        # print("skeletons:",len(skeletons))
+        # print([skel.person for skel in skeletons])
+        
         # Remove the skeletons with ankle under/over a certain height
         for skel in skeletons:
-            if skel.person[15,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[15,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-                skel.person[16,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[16,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+            if skel.person[-3,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[-3,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+                skel.person[-2,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[-2,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
                 skeletons.remove(skel)
         
         # At this point I'm "sure" that measurements are noisy but valid -> all allucinations are removed.

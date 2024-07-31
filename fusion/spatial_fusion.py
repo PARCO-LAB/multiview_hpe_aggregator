@@ -30,7 +30,7 @@ def distance(s1: SkeletonSingle, s2: SkeletonSingle) -> float:
     if same_camera:
         return float('inf')
     
-    new_s = np.empty(shape=(18,3))
+    new_s = np.empty(shape=(16,3))
     nan_s1 = np.isnan(s1.person)
     nan_s2 = np.isnan(s2.person)
 
@@ -108,7 +108,7 @@ class CustomClustering():
                 # merge skeleton!
                 pass
         for i, s in enumerate(new_labels):
-            self.labels_.extend([new_labels[i]]*18)
+            self.labels_.extend([new_labels[i]]*16)
         
         # perform another clustering on cleaner data!
         if(self.master):
@@ -196,7 +196,7 @@ class SpatialFusion:
         # Remove keypoint outliers. Done by setting nan to point outside radius
         for skeleton in skeletons:
             d = Skeleton.dist_center(np.array([skeleton.person]), np.median)
-            # d is a 1x18 vector encoding distance from center point!
+            # d is a 1x16 vector encoding distance from center point!
             mask = np.argwhere(d > GlobalOption.SpatialFusion.max_distance_from_center)
             # mask is now an Nx2 vector, where column 0 will always be 0 (cause index of skeleton)
             # due to previous implementation, and second will be the index of depth too far

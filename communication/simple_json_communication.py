@@ -4,7 +4,7 @@
 
 import os
 import json
-
+import numpy as np
 from util import Log
 from util import time_ns
 from util.constant import *
@@ -72,6 +72,19 @@ class BasicJsonCommunication:
                 # print(self.queues[0])
                 ret[(topics[q_i], q_i)]= [data]
                 # ret = data
+        return ret
+
+    def get_skeletons_interval_timestamp(self, time, error):
+        ret = dict()
+        print("queues:",[len(q) for q in self.queues])
+        if np.all(np.array([len(q) for q in self.queues]) == 0):
+            return ret
+        min_ts = min([q[0][KEY_MESSAGE] for q in self.queues if len(q) > 0])
+        topics = [k for k in self.topics.keys()]
+        for q_i, q in enumerate(self.queues):
+            if(len(q) > 0) and q[0][KEY_MESSAGE] == min_ts:
+                data = q.pop(0)
+                ret[(topics[q_i], q_i)]= [data]
         return ret
 
     def get_first_timestamps(self):
