@@ -27,10 +27,10 @@
 #         --output "tmp/BEFINE_2024-06-05/"$1".viewer.json" >> "tmp/BEFINE_2024-06-05_log_2.txt"\
 
 # PANOPTIC from input
-# python3 sync_aggregator.py \
-#         --sources ../nas/MAEVE/dataset/panoptic-toolbox/trtpose3D/161029_sports1.{6,7,8,9}.json \
-#         --topics befine/161029_sports1.{6,7,8,9} \
-#         --output "tmp/161029_sports1/"$1".json" \
+python3 sync_aggregator.py \
+        --sources ../nas/MAEVE/dataset/panoptic-toolbox/trtpose3D/161029_sports1.{6,7,8,9}.json \
+        --topics befine/161029_sports1.{6,7,8,9} \
+        --output "tmp/161029_sports1/"$1".json" \
 python3 to_viewer.py tmp/161029_sports1/$1.json  \
         --rotation 180 --output "tmp/161029_sports1/"$1".viewer.json" >> "tmp/161029_sports1_log_2.txt"\
 
@@ -40,7 +40,6 @@ python3 to_viewer.py tmp/161029_sports1/$1.json  \
 #         --topics befine/161029_sports1.{6,7,8,9} \
 #         --output "tmp/161029_sports1/"$1".json" \
 #         --log FATAL > "tmp/161029_sports1_log.txt" \
-
 # python3 to_viewer.py tmp/161029_sports1/$1.json  \
 #         --rotation 180 --output "tmp/161029_sports1/"$1".viewer.json" >> "tmp/161029_sports1_log_2.txt"\
 

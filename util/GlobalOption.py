@@ -3,9 +3,6 @@ from .constant import *
 MINIMUM_POINTS_SKELETON = 6
 MINIMUM_POINTS_INSIDE_BOX = 1
 
-# In meters
-MINIMUN_HEIGHT_ANKLE = -999999#-0.1
-MAXIMUM_HEIGHT_ANKLE = 9999999#0.9
 
 INVALID_JOINTS = (
     Joints.NOSE,
@@ -61,3 +58,13 @@ class TemporalFusion:
     USE_FLK = False
     # exponential moving average filter for skeleton. 1 means 100% detection
     EMA_POWER = 0.8
+
+
+# COMETH OPTIONS
+MINIMUN_HEIGHT_ANKLE = -999999#-0.1 in ICE Lab
+MAXIMUM_HEIGHT_ANKLE = 9999999#0.9 in ICE Lab
+MAXIMUM_VELOCITY = 5.0 # None in ICE Lab
+LSA_TRESHOLD = 1
+SMOOTHING_FACTOR = 0.001
+COMETH_DELTA_TIME = 33 # s
+COMETH_TIMEOUT = 500 # ms

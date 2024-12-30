@@ -32,7 +32,6 @@ args = parser.parse_args()
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
-
 class Publisher:
     def publish(any):
         print(any)
@@ -63,8 +62,13 @@ def main():
     config.read(config_file)
 
     # Init communication
-    topics = json.loads(config["SUBSCRIBE-COMMUNICATION"]["topic"])
+    if args.topics is not None:
+        topics = args.topics
+    else:
+        topics = json.loads(config["SUBSCRIBE-COMMUNICATION"]["topic"])
+    
     communication_topics = [(t, config["SUBSCRIBE-COMMUNICATION"].getint("qos")) for t in topics]
+    print(communication_topics)
     json_communication = BasicJsonCommunication(
         communication_topics,
         args.sources,
@@ -77,21 +81,21 @@ def main():
 
 
     if communication_class is not None:
-        # communication = FakePublisher()
-        communication = MqttCommunication(
-            None,
-            config["PUBLISH-COMMUNICATION"]["broker-ip"],
-            config["PUBLISH-COMMUNICATION"].getint("port"),
-            False,
-            config["PUBLISH-COMMUNICATION"]["clientid"],
-            config["PUBLISH-COMMUNICATION"]["username"],
-            config["PUBLISH-COMMUNICATION"]["password"][1:-1],
-            config["PUBLISH-COMMUNICATION"]["topic"] or "/aggregator",
-            config["GENERAL"].getboolean("debug"),
-            log_lvl,
-            config["PUBLISH-COMMUNICATION"]["protocol"],
-            config["PUBLISH-COMMUNICATION"]["sasl_mechanism"]
-        )
+        communication = FakePublisher()
+        # communication = MqttCommunication(
+        #     None,
+        #     config["PUBLISH-COMMUNICATION"]["broker-ip"],
+        #     config["PUBLISH-COMMUNICATION"].getint("port"),
+        #     False,
+        #     config["PUBLISH-COMMUNICATION"]["clientid"],
+        #     config["PUBLISH-COMMUNICATION"]["username"],
+        #     config["PUBLISH-COMMUNICATION"]["password"][1:-1],
+        #     config["PUBLISH-COMMUNICATION"]["topic"] or "/aggregator",
+        #     config["GENERAL"].getboolean("debug"),
+        #     log_lvl,
+        #     config["PUBLISH-COMMUNICATION"]["protocol"],
+        #     config["PUBLISH-COMMUNICATION"]["sasl_mechanism"]
+        # )
 
     # Init aggregator
     log.i("Aggregator type: {}".format("single person" if False else "multi person"))

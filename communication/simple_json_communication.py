@@ -76,7 +76,10 @@ class BasicJsonCommunication:
 
     def get_skeletons_interval_timestamp(self, time, error):
         ret = dict()
-        min_ts = last_msg_timestamp = min([q[0][KEY_MESSAGE] for q in self.queues if len(q) > 0])
+        # min_ts = min([q[0][KEY_MESSAGE] for q in self.queues if len(q) > 0])
+        if np.all(np.array([len(q) for q in self.queues]) == 0):
+            return ret
+        min_ts = min([q[0][KEY_MESSAGE] for q in self.queues if len(q) > 0])
         topics = [k for k in self.topics.keys()]
         for q_i, q in enumerate(self.queues):
             if(len(q) > 0) and q[0][KEY_MESSAGE] == min_ts:
