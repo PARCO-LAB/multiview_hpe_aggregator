@@ -51,20 +51,17 @@ class DynamicAggregator(Aggregator):
         target = average_matrix[self.mapping,:]
         self.s12.load_from_numpy(target,s.kps)
         s.load_from_BODY12(self.s12)
+        
         s.estimate_scale()
-        
-        # TODO!
-        # V1: remove keypoints that form a bone too long for the scale
-        # s.remove_outlier_measurements(self.mapping)
-        
-        
-        # If the height is more than limits, remove
         log.d(f"Height: {np.mean(s.height_history)} {np.mean(s.skeleton_from_nimble.height_history)}")
         
-        if len(s.measurements) > 1:
-            s.filter([m[self.mapping,:] for m in s.measurements],iterations=10,to_predict=True,Q=self.smoothing,dt=dt)
-        else:
-            s.filter(to_predict=True,iterations=10,Q=self.smoothing,dt=dt)
+        # V1: remove keypoints that form a bone too long for the scale.
+        # to come back to v0, just comment the following line
+        s.remove_outlier_measurements(self.mapping)
+        
+        # move the skeleton towards the target
+        s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=self.smoothing,dt=dt)
+        
 
     
     def _getData(self):
@@ -73,7 +70,6 @@ class DynamicAggregator(Aggregator):
         subscriber_data = self.subscriber.get_skeletons_interval_timestamp(self.curr_time, self.window_to_select)
         # subscriber_data is a dict with association topic:skeletons[]
         curr_time_data = subscriber_data
-
 
         # if no data retrieved, assume there is no data, to halt the program
         if len(curr_time_data) == 0:
@@ -236,12 +232,18 @@ class DynamicAggregator(Aggregator):
         # This command is only for outputting the input before aggregation
         # Add this if u want to include also the input measurements in the visualization 
         # or Output only the correct result
+        # - Uncomment this if you want the unrefined input from cameras
         # fusion = [{'keypoints': sk.person.tolist(), 'body_id':sk.queues[0]+10017} for idx, sk in enumerate(skeletons)]
+        # - Uncomment this if you want the refined input with some keypoints removed
+        fusion = []
+        for sk in self.dynamic_skeletons:
+            fusion += [{'keypoints': m.tolist(), 'body_id':sk.name+199} for m in sk.measurements]
+        
         
         # Uncomment this if you want to have different colors in visualization for
         # each input skeleton, otherwise the same color is used for all associations
-        for new_id,el in enumerate(fusion):
-            el["body_id"] = new_id+10017
+        # for new_id,el in enumerate(fusion):
+        #     el["body_id"] = new_id+10017
         
         for sk in self.dynamic_skeletons:
             con = np.full((18,3),np.nan)

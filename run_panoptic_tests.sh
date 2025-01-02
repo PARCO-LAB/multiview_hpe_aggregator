@@ -408,7 +408,6 @@ python3 sync_befine_aggregator.py \
         --sources ${files[@]} \
         --topics befine/${topic[@]} \
         --output $json_path$sequence_name".befine."$names".json"  >> "tmp/$sequence_name_log.txt" &
-wait
 
 # ------------------------------------------------------------------------------
 # Five cameras
