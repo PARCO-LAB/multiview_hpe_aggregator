@@ -4,6 +4,13 @@ MINIMUM_POINTS_SKELETON = 6
 MINIMUM_POINTS_INSIDE_BOX = 1
 
 
+# the ICE mapping is -2 index behind because conventions missing l/r eyes
+LANKLE_IDX=-1 # ICE Lab 13
+RANKLE_IDX=-2 # ICE Lab 14
+
+ARROW_UP = -1      # 1 if the height axis is pointing UP, -1 if it is pointing DOWN
+HEIGHT_AXIS = 1     # 0 for X, 1 for Y, 2 for Z
+
 INVALID_JOINTS = (
     Joints.NOSE,
     Joints.LEFT_EAR,
@@ -61,10 +68,14 @@ class TemporalFusion:
 
 
 # COMETH OPTIONS
-MINIMUN_HEIGHT_ANKLE = -999999#-0.1 in ICE Lab
-MAXIMUM_HEIGHT_ANKLE = 9999999#0.9 in ICE Lab
+# MINIMUN_HEIGHT_ANKLE = -999999 #-0.1 in ICE Lab
+# MAXIMUM_HEIGHT_ANKLE = 9999999 #0.9 in ICE Lab
+MINIMUN_HEIGHT_ANKLE = -0.1 #in ICE Lab
+MAXIMUM_HEIGHT_ANKLE = 0.9  #in ICE Lab
+
 MAXIMUM_VELOCITY = 5.0 # None in ICE Lab
 LSA_TRESHOLD = 1
 SMOOTHING_FACTOR = 0.001
-COMETH_DELTA_TIME = 33 # s
+COMETH_DELTA_TIME = 100 # ms
 COMETH_TIMEOUT = 500 # ms
+

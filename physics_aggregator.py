@@ -16,10 +16,6 @@ import time
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
-# the REAL mapping is -2 index behind because conventions missing l/r eyes
-LANKLE_IDX=15-2
-RANKLE_IDX=16-2
-
 class DynamicAggregator(Aggregator):
     
     def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG, enable_tracker=False):
@@ -59,11 +55,11 @@ class DynamicAggregator(Aggregator):
         # to come back to v0, just comment the following line
         s.remove_outlier_measurements(self.mapping)
         
-        # move the skeleton towards the target
-        s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=self.smoothing,dt=dt)
+        # move the skeleton towards the target (if there are still targets)
+        if s.measurements:
+            s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=self.smoothing,dt=dt)
         
 
-    
     def _getData(self):
         # self.ii = self.ii + 1
         
@@ -98,13 +94,28 @@ class DynamicAggregator(Aggregator):
 
         # Filter skeletons for kps amount. At the moment done in skeleton retrieval too
         skeletons = [s for i, s in enumerate(skeletons) if valid_kps_count[i] >= GlobalOption.MINIMUM_POINTS_SKELETON]
-                
-        # Remove the skeletons with ankle under/over a certain height
-        for skel in skeletons:
-            if skel.person[LANKLE_IDX,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[LANKLE_IDX,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-                skel.person[RANKLE_IDX,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE-0.1 or skel.person[RANKLE_IDX,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
-                skeletons.remove(skel)
+            
+        # # Remove the skeletons with ankle under/over a certain height
+        # for skel in skeletons:
+        #     mapped_skel = np.array(skel.person)[self.mapping,:]
+        #     if GlobalOption.ARROW_UP * mapped_skel[GlobalOption.LANKLE_IDX, GlobalOption.HEIGHT_AXIS] > GlobalOption.MAXIMUM_HEIGHT_ANKLE or \
+        #        GlobalOption.ARROW_UP * mapped_skel[GlobalOption.LANKLE_IDX, GlobalOption.HEIGHT_AXIS] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+        #        GlobalOption.ARROW_UP * mapped_skel[GlobalOption.RANKLE_IDX, GlobalOption.HEIGHT_AXIS] > GlobalOption.MAXIMUM_HEIGHT_ANKLE or \
+        #        GlobalOption.ARROW_UP * mapped_skel[GlobalOption.RANKLE_IDX, GlobalOption.HEIGHT_AXIS] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+        #         skeletons.remove(skel)
         
+        
+        # Additional cleaning - V2
+        for _i,skel in enumerate(skeletons):
+            # Remove the keypoints that are below the floor
+            for j,kp in enumerate(skel.person):
+                if GlobalOption.ARROW_UP*kp[GlobalOption.HEIGHT_AXIS] < 0:
+                    skeletons[_i].person[j] = [np.nan, np.nan, np.nan]
+            # Remove the skeleton if all mapped keypoints are nan
+            if np.all(np.isnan(np.array(skel.person)[self.mapping,:])):
+                skeletons.remove(skel)  
+        
+
         # ----------------- Measurements preparation -----------------
         # At this point I'm "pretty sure" that measurements are noisy but 
         # valid -> all allucinations are removed.
@@ -119,12 +130,11 @@ class DynamicAggregator(Aggregator):
         # Delete old measurements
         for s in self.dynamic_skeletons:
             s.measurements = []
-            # if max(timestamps)-s.timestamp > self.timeout:
-            log.i(f'Timeout for model {s.name} ? {max(timestamps)-s.timestamp}, > {self.timeout}')
+            log.i(f'Timeout for model {s.name} ? {max(timestamps)-s.timestamp} > { min(len(s.height_history)*self.delta_time,self.timeout)}')
             if max(timestamps)-s.timestamp > min(len(s.height_history)*self.delta_time,self.timeout):
                 # print("TIMEOUT:",len(s.height_history)*100,max(timestamps)-s.timestamp )
                 self.dynamic_skeletons.remove(s)
-                # exit()
+                
         
         
         # ----------------- Skeleton-measurements assignment -----------------
@@ -167,7 +177,7 @@ class DynamicAggregator(Aggregator):
 
                     # if the chosen model is real and the measure is not fake, but the score is too high -> create a new model to fit that
                     else:
-                        log.d("Model " + str(i) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
+                        log.d("Model " + str(self.dynamic_skeletons[i].name) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
                         new_skeleton = DynamicSkeleton(name=self.name+1,max_velocity=self.max_velocity)
                         self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
@@ -177,7 +187,7 @@ class DynamicAggregator(Aggregator):
                 
                 # It's a valid assignment, so assign measure j to model i
                 else:
-                    log.d("Model " + str(i) + " must be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
+                    log.d("Model " + str(self.dynamic_skeletons[i].name) + " must be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
                     self.dynamic_skeletons[i].measurements.append(sk[j].person)
                     self.dynamic_skeletons[i].qpIK_problems = self.qpIK_problems
                     sk[j].queues[0] = self.dynamic_skeletons[i].name
@@ -218,13 +228,15 @@ class DynamicAggregator(Aggregator):
         # Parallel version (#TODO there may be a race contition on the dict)
         # with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
         #     executor.map(self.fit_model, [s for s in self.dynamic_skeletons if s.measurements])
-            
-        for sk in self.dynamic_skeletons:
-            d = sk.to_numpy().reshape(-1,3)
-            if d[-2,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1 or d[-2,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
-                d[-1,2] > GlobalOption.MAXIMUM_HEIGHT_ANKLE+0.1  or d[-1,2] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
-                self.dynamic_skeletons.remove(sk)
         
+        # ----------------- Skeleton ankle-based cleaning -----------------
+        # for sk in self.dynamic_skeletons:
+        #     d = sk.to_numpy().reshape(-1,3)
+        #     if GlobalOption.ARROW_UP * d[-2, GlobalOption.HEIGHT_AXIS] > GlobalOption.MAXIMUM_HEIGHT_ANKLE or \
+        #        GlobalOption.ARROW_UP * d[-2, GlobalOption.HEIGHT_AXIS] < GlobalOption.MINIMUN_HEIGHT_ANKLE or \
+        #        GlobalOption.ARROW_UP * d[-1, GlobalOption.HEIGHT_AXIS] > GlobalOption.MAXIMUM_HEIGHT_ANKLE or \
+        #        GlobalOption.ARROW_UP * d[-1, GlobalOption.HEIGHT_AXIS] < GlobalOption.MINIMUN_HEIGHT_ANKLE:
+        #         self.dynamic_skeletons.remove(sk)
         
         # ----------------- Skeleton output formatting -----------------
         fusion = []
@@ -235,16 +247,15 @@ class DynamicAggregator(Aggregator):
         # - Uncomment this if you want the unrefined input from cameras
         # fusion = [{'keypoints': sk.person.tolist(), 'body_id':sk.queues[0]+10017} for idx, sk in enumerate(skeletons)]
         # - Uncomment this if you want the refined input with some keypoints removed
-        fusion = []
-        for sk in self.dynamic_skeletons:
-            fusion += [{'keypoints': m.tolist(), 'body_id':sk.name+199} for m in sk.measurements]
+        # for sk in self.dynamic_skeletons:
+        #     fusion += [{'keypoints': m.tolist(), 'body_id':sk.name+195} for m in sk.measurements]
         
         
         # Uncomment this if you want to have different colors in visualization for
         # each input skeleton, otherwise the same color is used for all associations
         # for new_id,el in enumerate(fusion):
         #     el["body_id"] = new_id+10017
-        
+                
         for sk in self.dynamic_skeletons:
             con = np.full((18,3),np.nan)
             to_mix = sk.to_numpy().reshape(-1,3)
@@ -253,11 +264,14 @@ class DynamicAggregator(Aggregator):
             fusion.append({'keypoints': con.tolist(), 'body_id':sk.name})
             
         curr_data = {KEY_MESSAGE: max(timestamps), "con": fusion, "frame_ids": frame_ids}
+        
         return curr_data
 
     def calculate_hungarian_weight(self, s_measured : Skeleton_agg, s_model : DynamicSkeleton) -> float:
         # If the model skeleton is not yet initialized, we have to look at the previous positions
-        if np.all(s_model._nimble.getPositions() == s_model.neutral_position): # and s_model.measurements
+        # NB: s_model.measurements are the previously added measurements from other cameras.
+        # It's for the case when the skeleton in new but it's seen by more than one camera
+        if np.all(s_model._nimble.getPositions() == s_model.neutral_position) and s_model.measurements: # DEBUG V3: added " and s_model.measurements"
             scores = []
             for m in s_model.measurements:
                 scores.append(self.compute_distance(np.nanmean(m,axis=0),np.nanmean(s_measured.person,axis=0)))
