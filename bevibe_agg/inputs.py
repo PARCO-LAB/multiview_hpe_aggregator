@@ -132,9 +132,10 @@ class InputDecoder:
             kps = person.get('keypoints')
             if not kps:
                 continue
-            xyz, conf = self._pick(kps, cam.kp_index, N_JOINTS)
+            arr = self._array(kps)
+            xyz, conf = self._pick(arr, cam.kp_index, N_JOINTS)
             fill_midpoints(xyz, conf)
-            ext_xyz, ext_conf = self._pick(kps, cam.ext_index, N_EXTRA)
+            ext_xyz, ext_conf = self._pick(arr, cam.ext_index, N_EXTRA)
             if self.min_conf > 0:
                 low = ext_conf < self.min_conf
                 ext_xyz[low], ext_conf[low] = np.nan, 0.0
@@ -145,11 +146,27 @@ class InputDecoder:
 
     @staticmethod
     def _pick(kps, index, n):
-        xyz = np.full((n, 3), np.nan)
-        conf = np.zeros(n)
-        for i, k in enumerate(index):
-            if 0 <= k < len(kps) and kps[k] is not None:
-                v = np.asarray(kps[k], dtype=float)
-                if np.all(np.isfinite(v[:3])) and np.abs(v[:3]).max() < 100:
-                    xyz[i], conf[i] = v[:3], float(v[3]) if len(v) > 3 else 1.0
+        """Keypoints `index` (-1 = none) of a person's keypoint list ([x, y, z, conf] or null) -> xyz (n, 3), conf."""
+        if not isinstance(kps, np.ndarray):
+            kps = InputDecoder._array(kps)
+        ok = (index >= 0) & (index < len(kps))
+        rows = np.full((n, 4), np.nan)
+        rows[ok] = kps[index[ok]]
+        valid = np.all(np.isfinite(rows[:, :3]), axis=1) & (np.abs(np.nan_to_num(rows[:, :3])).max(axis=1) < 100)
+        xyz = np.where(valid[:, None], rows[:, :3], np.nan)
+        conf = np.where(valid, np.where(np.isnan(rows[:, 3]), 1.0, rows[:, 3]), 0.0)
         return xyz, conf
+
+    @staticmethod
+    def _array(kps) -> np.ndarray:
+        """(K, 4) array of a keypoint list, NaN rows for null; a missing confidence is NaN (read as 1)."""
+        out = np.full((len(kps), 4), np.nan)
+        for i, k in enumerate(kps):
+            if k is not None:
+                try:
+                    v = np.asarray(k, dtype=float)[:4]
+                except (TypeError, ValueError):
+                    continue
+                if v.ndim == 1 and len(v) >= 3:
+                    out[i, :len(v)] = v
+        return out

@@ -140,16 +140,9 @@ def _ray(x: np.ndarray, w: np.ndarray, centers, p: FusionParams) -> np.ndarray:
     return np.where((w.sum(0) > 0)[:, None], m, np.nan)
 
 
-def views(dets, centers: Dict[str, Optional[np.ndarray]], extra: bool = False):
-    """Stacks detections for fuse() (their joints.EXTRA keypoints if `extra`; None if no detection has them)."""
-    if extra:
-        dets = [d for d in dets if d.ext_xyz is not None]
-        if not dets:
-            return None, None, None
-        xyz = np.stack([d.ext_xyz for d in dets])
-        conf = np.stack([d.ext_conf for d in dets])
-    else:
-        xyz = np.stack([d.xyz for d in dets])
-        conf = np.stack([d.conf for d in dets])
+def views(dets, centers: Dict[str, Optional[np.ndarray]]):
+    """Stacks detections for fuse()."""
+    xyz = np.stack([d.xyz for d in dets])
+    conf = np.stack([d.conf for d in dets])
     c = [centers.get(d.cam) for d in dets]
     return xyz, conf, (None if all(v is None for v in c) else c)

@@ -15,6 +15,8 @@ broker, topic, auth, protocol, sasl_mechanism). An optional [BEVIBE] section hol
                          # message: {"version", "node": "aggregator", "frame_id", "timestamp", "frame": "world",
                          # "people": [{"id": body_id, "pelvis", "global_orient", "body_pose", ...}]}; `con` unchanged.
   smplx-joints = 55      # SMPL-X joints per person in the SMPL-X output (0 = none, 22 = body, 55 = all)
+  smplx-max-backlog = 30 # skip the SMPL-X fit of a step when more input messages than this are waiting (the fit
+                         # costs ~2-3 ms per person: with many people it would make the keypoints fall behind)
 `--set key=value` on the command line overrides them.
 
     python3 bevibe_aggregator.py --config /mnt/nas/config.ini [--publisher kafka|mqtt|none] [--log INFO]
@@ -35,7 +37,8 @@ from bevibe_agg.pipeline import Pipeline
 from bevibe_agg.smplx_fit import SmplxParams
 
 log = logging.getLogger('bevibe')
-OPTION_KEYS = ('input-suffix', 'source', 'min-conf', 'smplx-model', 'smplx-topic', 'smplx-joints')
+OPTION_KEYS = ('input-suffix', 'source', 'min-conf', 'smplx-model', 'smplx-topic', 'smplx-joints',
+               'smplx-max-backlog')
 
 
 def _unquote(s):
@@ -149,18 +152,21 @@ def main():
     client.connect(sub['broker-ip'], sub.getint('port', 1883))
     client.loop_start()
 
-    n_in = n_out = 0
+    max_backlog = int(opts.get('smplx-max-backlog', 30) or 0)
+    n_in = n_out = n_skip = 0
     t_report = time.time()
     while True:
         topic, payload = inbox.get()
         n_in += 1
         try:
-            out = pipe.feed(topic, payload)
+            fit = not smplx_model or inbox.qsize() <= max_backlog
+            out = pipe.feed(topic, payload, smplx=fit)
         except Exception:
             log.exception('message on %s skipped', topic)
             continue
         if out is not None:
             n_out += 1
+            n_skip += int(bool(smplx_model) and not fit)
             extra = split_smplx(out, n_out) if smplx_model and smplx_topic else None
             if publisher is not None:
                 publisher.publish(out)
@@ -168,7 +174,8 @@ def main():
                     publisher.publish(extra, smplx_topic)
             log.debug('t=%s people=%d', out['timestamp'], len(out['con']))
         if time.time() - t_report > 10:
-            log.info('in %d msgs, out %d msgs, queue %d, tracks %d', n_in, n_out, inbox.qsize(), len(pipe.agg.tracks))
+            log.info('in %d msgs, out %d msgs, queue %d, tracks %d%s', n_in, n_out, inbox.qsize(), len(pipe.agg.tracks),
+                     ', SMPL-X skipped %d steps' % n_skip if smplx_model else '')
             t_report = time.time()
 
 

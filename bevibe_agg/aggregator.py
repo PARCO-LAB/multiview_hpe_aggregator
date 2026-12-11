@@ -21,7 +21,7 @@ from scipy.optimize import linear_sum_assignment
 
 from .fusion import FusionParams, fuse, views
 from .inputs import Detection, Frame
-from .joints import LR_PAIRS, TORSO
+from .joints import LR_PAIRS, N_EXTRA, N_JOINTS, TORSO
 from .tracker import Track, TrackParams
 
 
@@ -48,10 +48,6 @@ class Params:
     assoc: AssocParams = field(default_factory=AssocParams)
     fusion: FusionParams = field(default_factory=FusionParams)
     track: TrackParams = field(default_factory=TrackParams)
-
-
-def skel_dist(a: np.ndarray, b: np.ndarray, min_common: int, joints=None) -> float:
-    return float(dist_matrix(a[None], b[None], min_common, joints)[0, 0])
 
 
 def dist_matrix(A: np.ndarray, B: np.ndarray, min_common: int, joints=None) -> np.ndarray:
@@ -130,20 +126,18 @@ class Aggregator:
         # update the tracks
         for k, dets in assigned.items():
             tr = self.tracks[k]
-            z, n = self._fuse(dets, tr, T)
+            z, n, ze = self._fuse(dets, tr, T)
             tr.update(T, z, n)
-            ze = self._fuse_extra(dets, tr, T)
             if ze is not None:
                 tr.update_extra(T, ze)
             tr.cams = {d.cam for d in dets}
         # new tracks
         for group in self._cluster(leftovers):
             if len({d.cam for d in group}) >= a.min_views_new:
-                z, n = self._fuse(group, None, T)
+                z, n, ze = self._fuse(group, None, T)
                 if np.isfinite(z[:, 0]).sum() >= a.min_common:
                     tr = Track(T, z, n, self.p.track)
                     tr.cams = {d.cam for d in group}
-                    ze = self._fuse_extra(group, None, T)
                     if ze is not None:
                         tr.update_extra(T, ze)
                     self.tracks.append(tr)
@@ -156,23 +150,25 @@ class Aggregator:
         return out, [f.frame_id for f in frames]
 
     def _fuse(self, dets: List[Detection], tr: Optional[Track], T: float):
+        """Fused 18 joints, views per joint, and fused joints.EXTRA keypoints (None if no view has them). Every
+        fusion method works joint by joint, so the extra keypoints are fused in the same call; with `time_align`
+        each view is moved to T with the track velocity (the mean one for the extra keypoints)."""
         xyz, conf, centers = views(dets, self.centers)
+        has_ext = any(d.ext_xyz is not None for d in dets)
+        if has_ext:
+            ext = np.stack([d.ext_xyz if d.ext_xyz is not None else np.full((N_EXTRA, 3), np.nan) for d in dets])
+            ext_c = np.stack([d.ext_conf if d.ext_conf is not None else np.zeros(N_EXTRA) for d in dets])
+            xyz, conf = np.concatenate([xyz, ext], axis=1), np.concatenate([conf, ext_c], axis=1)
         if self.p.assoc.time_align and tr is not None:
             v = tr._vel()
+            if has_ext:
+                v = np.concatenate([v, np.broadcast_to(v.mean(0), (N_EXTRA, 3))])
             dt = np.array([(T - d.t) / 1000.0 for d in dets])
             xyz = xyz + v[None] * dt[:, None, None]
-        return fuse(xyz, conf, centers, self.p.fusion)
-
-    def _fuse_extra(self, dets: List[Detection], tr: Optional[Track], T: float) -> Optional[np.ndarray]:
-        """Fused joints.EXTRA keypoints (eyes, feet), moved to T with the mean velocity of the track."""
-        xyz, conf, centers = views(dets, self.centers, extra=True)
-        if xyz is None:
-            return None
-        if self.p.assoc.time_align and tr is not None:
-            v = tr._vel().mean(0)
-            dt = np.array([(T - d.t) / 1000.0 for d in dets if d.ext_xyz is not None])
-            xyz = xyz + v[None, None] * dt[:, None, None]
-        return fuse(xyz, conf, centers, self.p.fusion, midpoints=False)[0]
+        z, n = fuse(xyz, conf, centers, self.p.fusion)
+        if has_ext:
+            return z[:N_JOINTS], n[:N_JOINTS], z[N_JOINTS:]
+        return z, n, None
 
     def _cluster(self, dets: List[Detection]) -> List[List[Detection]]:
         """Greedy grouping across cameras: closest pairs first, one detection per camera per group."""
@@ -204,6 +200,10 @@ class Aggregator:
 
     def _merge(self, T: float) -> None:
         a = self.p.assoc
+        if len(self.tracks) < 2:
+            return
+        P = np.stack([tr.predict(T) for tr in self.tracks])
+        D = dist_matrix(P, P, a.min_common)
         drop = set()
         order = sorted(range(len(self.tracks)), key=lambda k: (self.tracks[k].t_first, self.tracks[k].id))
         for x in range(len(order)):
@@ -214,10 +214,9 @@ class Aggregator:
                 j = order[y]
                 if j in drop:
                     continue
-                ti, tj = self.tracks[i], self.tracks[j]
-                if skel_dist(ti.predict(T), tj.predict(T), a.min_common) <= a.merge_dist:
+                if D[i, j] <= a.merge_dist:
                     # keep the older one (stable id), unless it is a tentative one and the other is confirmed
-                    if ti.hits < a.min_hits <= tj.hits:
+                    if self.tracks[i].hits < a.min_hits <= self.tracks[j].hits:
                         drop.add(i)
                         break
                     drop.add(j)

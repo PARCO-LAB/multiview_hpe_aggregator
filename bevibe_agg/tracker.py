@@ -43,6 +43,7 @@ class Track:
         self.P[:, 0, 0] = p.r ** 2
         self.P[:, 1, 1] = 1.0
         self.cams = set()
+        self._v = None
         # joints.EXTRA keypoints (only for the SMPL-X fit): last fused value, not filtered
         self.ext = np.full((N_EXTRA, 3), np.nan)
         self.ext_seen = np.full(N_EXTRA, -np.inf)
@@ -57,11 +58,15 @@ class Track:
         return self.pos + self._vel() * dt
 
     def _vel(self) -> np.ndarray:
-        v = np.nan_to_num(self.vel)
-        s = np.linalg.norm(v, axis=1, keepdims=True)
-        return np.where(s > self.p.max_speed, v * self.p.max_speed / np.maximum(s, 1e-9), v)
+        """Velocity used to predict (NaN = 0, clamped to max_speed); cached until the next update."""
+        if self._v is None:
+            v = np.nan_to_num(self.vel)
+            s = np.linalg.norm(v, axis=1, keepdims=True)
+            self._v = np.where(s > self.p.max_speed, v * self.p.max_speed / np.maximum(s, 1e-9), v)
+        return self._v
 
     def update(self, t: float, z: np.ndarray, n: np.ndarray) -> None:
+        self._v = None
         dt = max((t - self.t) / 1000.0, 1e-3)
         meas = np.isfinite(z[:, 0])
         new = meas & ~np.isfinite(self.pos[:, 0])

@@ -1,8 +1,9 @@
 """Compares configurations of the new aggregator (bevibe_agg) offline on both benches, in parallel.
 
 Each configuration is `label:key=value,key=value,...` where the keys are the bevibe_agg parameters (`assoc.*`,
-`fusion.*`, `track.*`) plus `source` (auto|legacy|smplx), `min_conf` and `meta` (0 = drop the <topic>/meta messages,
-i.e. no camera positions, as with the edge nodes in format=legacy). Outputs go to
+`fusion.*`, `track.*`) plus `source` (auto|legacy|smplx), `min_conf`, `meta` (0 = drop the <topic>/meta messages,
+i.e. no camera positions, as with the edge nodes in format=legacy) and `smplx` (1 = also fit SMPL-X, model from
+$SMPLX_MODEL or the NAS; the score then also has `smplx_fk`, the same metrics on the SMPL-X joints). Outputs go to
 bench/out/offline/<bench>/<label>_agg.jsonl, scores to bench/out/offline/sweep_<timestamp>.json. A bench is a folder of
 bench/ with cfg/cameras and data/ (see bench_pairs); `vicon` is scored against the Vicon take, any other bench
 against its data/gt.json.gz. Scoring uses
@@ -30,6 +31,7 @@ from bevibe_agg.config import apply  # noqa: E402
 from bevibe_agg.offline import load_messages, run, write  # noqa: E402
 
 NAS = os.path.expanduser('~/nas/BEFINE/validation_04_02_2022')
+SMPLX_MODEL = os.environ.get('SMPLX_MODEL', os.path.expanduser('~/nas/HUMAN_MODEL/SMPL_MODELS/SMPLX_NEUTRAL.npz'))
 
 
 def bench_pairs(bench):
@@ -50,6 +52,11 @@ def bench_pairs(bench):
 
 
 GRIDS = {
+    'panoptic': ['default:', 'legacy-meta:source=legacy', 'legacy-nometa:source=legacy,meta=0',
+                 'median:fusion.method=median', 'robust:fusion.method=robust', 'ema:track.filter=ema',
+                 'kalman:track.filter=kalman', 'torso:assoc.torso_only=1', 'gate03:assoc.gate=0.3',
+                 'gate08:assoc.gate=0.8', 'cluster03:assoc.cluster_dist=0.3', 'newviews3:assoc.min_views_new=3',
+                 'merge015:assoc.merge_dist=0.15', 'minconf03:min_conf=0.3', 'smplx:smplx=1'],
     'methods': ['%s-%s:fusion.method=%s,track.filter=%s' % (m, f, m, f)
                 for m in ('median', 'mean', 'wmean', 'robust', 'ray') for f in ('none', 'ema', 'kalman')]
                + ['legacy-median-none:source=legacy,fusion.method=median,track.filter=none',
@@ -61,14 +68,14 @@ _DATA = {}
 
 def parse_config(spec):
     label, _, rest = spec.partition(':')
-    opts, sets = {'source': 'auto', 'min_conf': 0.0, 'meta': True}, []
+    opts, sets = {'source': 'auto', 'min_conf': 0.0, 'meta': True, 'smplx': False}, []
     for kv in filter(None, rest.split(',')):
         k, _, v = kv.partition('=')
         if k in ('source',):
             opts[k] = v
         elif k == 'min_conf':
             opts[k] = float(v)
-        elif k == 'meta':
+        elif k in ('meta', 'smplx'):
             opts[k] = v.lower() in ('1', 'true', 'yes')
         else:
             sets.append((k, v))
@@ -106,15 +113,44 @@ def job(args):
     retained, msgs = _DATA[bench]
     if not opts['meta']:
         retained = [(t, m) for t, m in retained if not t.endswith('/meta')]
-    out = run(_DATA[bench + '_pairs'], params, '/3d', opts['source'], opts['min_conf'], preloaded=(retained, msgs))
+    out = run(_DATA[bench + '_pairs'], params, '/3d', opts['source'], opts['min_conf'], preloaded=(retained, msgs),
+              smplx_model=SMPLX_MODEL if opts['smplx'] else '')
     dt = time.time() - t0
     od = os.path.join(REPO, 'bench/out/offline', bench)
     os.makedirs(od, exist_ok=True)
     path = os.path.join(od, label + '_agg.jsonl')
     write(out, path)
     r = evaluate(bench, path)
+    if opts['smplx']:
+        fk = os.path.join(od, label + '-fk_agg.jsonl')
+        write(smplx_as_keypoints(out), fk)
+        r['smplx_fk'] = evaluate(bench, fk)
     r.update(bench=bench, label=label, spec=spec, run_s=dt, messages=len(out))
     return r
+
+
+def smplx_as_keypoints(out):
+    """The output with each person's keypoints replaced by its SMPL-X joints (same body_id; NaN where SMPL-X has no
+    joint at the keypoint: nose, ears; NaN for the whole person if there was no fit)."""
+    import numpy as np
+    from bevibe_agg.joints import J, MIDPOINTS
+    from bevibe_agg.smplx.skeleton import HALPE_TO_SMPLX, J as SJ
+    pairs = [(J[k], SJ[v]) for k, v in HALPE_TO_SMPLX.items() if k in J]
+    res = []
+    for m in out:
+        con = []
+        for p in m['con']:
+            fk = np.full((len(J), 3), np.nan)
+            s = p.get('smplx')
+            if s is not None and s.get('joints'):
+                jt = np.asarray(s['joints'])
+                for i, k in pairs:
+                    fk[i] = jt[k]
+                for name, (a, b) in MIDPOINTS.items():
+                    fk[J[name]] = (fk[J[a]] + fk[J[b]]) / 2
+            con.append({'keypoints': fk.tolist(), 'body_id': p['body_id']})
+        res.append(dict(m, con=con))
+    return res
 
 
 def table(results):
@@ -129,23 +165,37 @@ def table(results):
                 print('%-34s %7.2f %7.2f %5.0f%% %5.0f%% %5.0f%%' % (
                     r['label'], r['median_cm'], r['mpjpe_cm'], 100 * r['pck10'], 100 * r['pck20'],
                     100 * r['coverage']))
+                if 'smplx_fk' in r:
+                    f = r['smplx_fk']
+                    print('%-34s %7.2f %7.2f %5.0f%% %5.0f%% %5.0f%%' % ('  `- SMPL-X joints', f['median_cm'],
+                          f['mpjpe_cm'], 100 * f['pck10'], 100 * f['pck20'], 100 * f['coverage']))
         else:
             print('%-34s %6s %6s %5s %6s %7s %7s %6s' % ('label', 'DetRe', 'DetPr', 'IDsw', 'MOTA', 'median',
                                                         'mpjpe', 'pck10'))
             for r in sorted(rs, key=lambda r: (-r['mota'], r['median_cm'])):
-                print('%-34s %5.1f%% %5.1f%% %5d %5.1f%% %7.2f %7.2f %5.0f%%' % (
+                print('%-34s %5.1f%% %5.1f%% %5d %5.1f%% %7.2f %7.2f %5.0f%%  %5.1fs' % (
                     r['label'], 100 * r['det_recall'], 100 * r['det_precision'], r['id_switches'],
-                    100 * r['mota'], r['median_cm'], r['mpjpe_cm'], 100 * r['pck10']))
+                    100 * r['mota'], r['median_cm'], r['mpjpe_cm'], 100 * r['pck10'], r['run_s']))
+                if 'smplx_fk' in r:
+                    f = r['smplx_fk']
+                    print('%-34s %41s %7.2f %7.2f %5.0f%%' % ('  `- SMPL-X joints', '', f['median_cm'], f['mpjpe_cm'],
+                                                            100 * f['pck10']))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('configs', nargs='*')
     ap.add_argument('--grid', choices=sorted(GRIDS))
-    ap.add_argument('--bench', nargs='+', default=['vicon', 'panoptic'])
+    ap.add_argument('--bench', nargs='+', default=['vicon', 'panoptic'], help="bench folders; 'panoptic*' = all")
     ap.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
     args = ap.parse_args()
     configs = list(args.configs) + (GRIDS[args.grid] if args.grid else [])
+    benches = []
+    for b in args.bench:  # a pattern (panoptic*) = every bench folder matching it
+        found = sorted(os.path.basename(d) for d in glob.glob(os.path.join(REPO, 'bench', b))
+                       if os.path.isfile(os.path.join(d, 'cfg', 'cameras')))
+        benches += found if '*' in b else [b]
+    args.bench = benches
     if not configs:
         configs = ['default:']
     for bench in args.bench:

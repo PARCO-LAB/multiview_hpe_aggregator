@@ -307,7 +307,9 @@ Cinque sequenze in più, stesse Kinect 6–10, 60 s ciascuna, stesso formato e s
 | produzione v6 (COMETH), nuovo nodo | 35% / 101 / 17,7 cm | 13% / 159 / 21,7 cm | 61% / 83 / 12,4 cm | 69% / 121 / 10,3 cm | 83% / 2 / 5,4 cm | 91% / 18 / 8,1 cm |
 | produzione v6, vecchio nodo | 31% / 85 / 23,7 cm | 9% / 118 / 24,4 cm | 46% / 125 / 21,8 cm | 35% / 110 / 28,9 cm | 35% / 6 / 12,3 cm | – |
 | nuovo aggregatore `bevibe_agg` (working tree 11-12 sera), `format=both` | 98% / 0 / 3,6 cm | 100% / 0 / 4,8 cm | 100% / 0 / 4,9 cm | 98% / 2 / 3,3 cm | 100% / 0 / 3,2 cm | 100% / 0 / 3,6 cm |
+| `bevibe_agg` + uscita SMPL-X (11-12 notte), `format=both` | 98% / 0 / 3,6 cm | 100% / 0 / 4,8 cm | 100% / 0 / 4,9 cm | 98% / 2 / 3,3 cm | 100% / 0 / 3,2 cm | 100% / 0 / 3,6 cm |
 
+- `bevibe_agg`: i keypoint live sono identici a quelli offline su tutte e 6 le sequenze, con e senza SMPL-X. Su ultimatum1 (7 persone), con SMPL-X attivo, il fit è saltato nel 25% dei passi (`smplx-max-backlog`) e la coda resta sotto i 42 messaggi. Senza il salto la coda arrivava a ~10.000 messaggi e la DetRe al 50%.
 - Con 7 persone gli aggregatori vecchi non reggono il tempo reale: in 60 s il 2023 pubblica ~295 messaggi e COMETH ~60, contro i ~1000 del 2023 con 1–2 persone. `bevibe_agg` pubblica 1800 messaggi su ogni sequenza.
 - Fra un giro e l'altro dello stesso banco i numeri in tempo reale cambiano un po' (aggregatore 2023 su haggling: 96%/7 il primo giro, 94%/11 questo).
 - Gli offset trovati da `eval_multi` sono −20…−60 ms su tutte le sequenze (latenza della catena + sincronizzazione Kinect).
@@ -379,8 +381,8 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 - **Filtri** (`tracker.py`): `none` (default), `ema`, `kalman`.
 - **Banchi:**
   - `AGGREGATOR=bevibe bench/run.sh ...` lo fa girare live. I flussi `smplx`/`meta` vanno passati come coppie in più (sezione 6.1).
-  - `bench/sweep.py` confronta molte configurazioni offline e in parallelo (~1 min per 20 configurazioni su tutti e due i banchi): `.venv/bin/python bench/sweep.py 'nome:fusion.method=median,track.filter=ema' ...` oppure `--grid methods`.
-- **Costo:** ~4,5 ms per passo con 5 camere e 3 persone, cioè circa il 20% di una CPU a 30 Hz.
+  - `bench/sweep.py` confronta molte configurazioni offline e in parallelo: `.venv/bin/python bench/sweep.py 'nome:fusion.method=median,track.filter=ema' ... [--bench vicon 'panoptic*']`, oppure `--grid methods` / `--grid panoptic`. `smplx=1` aggiunge il fit SMPL-X e ne valuta i giunti (riga `SMPL-X joints`).
+- **Costo:** ~4,5 ms per passo con 5 camere e 3 persone, cioè circa il 20% di una CPU a 30 Hz; ~10 ms con 7 persone (ultimatum1: 18 s di calcolo per 60 s di dati, ~30% di una CPU).
 - **Uscita SMPL-X** (facoltativa, spenta di default; `bevibe_agg/smplx_fit.py`):
   - Si attiva con `smplx-model = <path>/SMPLX_NEUTRAL.npz` in `[BEVIBE]` (o `--set smplx-model=...`; offline `--smplx-model`). Il modello è sul NAS in `HUMAN_MODEL/SMPL_MODELS/`: va montato, non copiato nel repo né in immagini pubbliche.
   - Per ogni traccia gira lo **stesso solver del nodo edge**: IK in forma chiusa e corporatura (10 betas) dalle mediane delle lunghezze delle ossa. `bevibe_agg/smplx/` è una copia di `mqtt_maeve_cpp/bevibe_edge/smplx_ik.py` e `skeleton.py` (commit 1a7d3db), da tenere allineata. L'ingresso sono i 18 giunti fusi più 8 keypoint Halpe fusi apposta (occhi, alluci, mignoli, talloni), che orientano testa e piedi. Col solo formato vecchio mancano, e testa e piedi restano in posa di riposo.
@@ -389,7 +391,20 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
     - con `smplx-topic = <topic>`: su un topic separato, come messaggio frame del formato v1 del nodo edge (`node: "aggregator"`, `people[].id` = `body_id`), e `con` resta identico a prima.
   - Campi per persona, come il formato v1 del nodo edge, mondo Z-up: `pelvis`, `global_orient`, `body_pose` (21×3), mani/mascella/espressione a zero, `betas` (16), `joints` (55 giunti in FK, `smplx-joints` = 0/22/55).
   - Precisione sul Vicon: i giunti SMPL-X (FK) fanno 6,7 cm di mediano contro i 5,0 cm dei keypoint fusi, e stanno a 2–5 cm dai keypoint. È il prezzo di ossa rigide e corporatura stimata. Per la posizione dei giunti i `keypoints` restano più precisi; SMPL-X serve per rotazioni e forma del corpo.
-  - Costo: ~3 ms per persona per passo. Con 3 persone a 30 Hz l'aggregatore passa da ~20% a ~45% di una CPU. Live e offline danno sempre lo stesso output.
+  - Costo: ~2–3 ms per persona per passo (solver Python, tante piccole operazioni numpy, nessun collo di bottiglia unico). Con 7 persone a 30 Hz il fit da solo occupa ~60% di una CPU. Nel live, se in coda ci sono più di `smplx-max-backlog` messaggi (default 30, ~0,1 s), il passo esce senza `smplx`, così i keypoint non restano mai indietro. Offline non salta niente, quindi resta deterministico.
+  - Errore dei giunti SMPL-X (FK) rispetto ai keypoint fusi, offline, mediano:
+
+    | Banco | keypoint | giunti SMPL-X |
+    |---|---|---|
+    | Vicon | 5,0 cm | 6,7 cm |
+    | haggling | 3,6 cm | 5,6 cm |
+    | ultimatum1 | 4,8 cm | 5,3 cm |
+    | build1 | 3,3 cm | 3,7 cm |
+    | sports1 | 4,9 cm | 5,0 cm |
+    | office2 | 3,6 cm | 4,7 cm |
+    | office1 | 3,2 cm | 4,3 cm |
+
+    La GT Panoptic è OpenPose triangolato, quindi più vicina ai keypoint che ai centri articolari SMPL-X. Il Vicon è il riferimento più onesto.
 
 **Risultati** (live, due giri identici; offline uguale):
 
@@ -406,7 +421,11 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 - Le differenze fra i parametri di `ray` sono di ±0,2 cm, cioè rumore.
 - `mean`/`wmean` senza scarto degli outlier vanno male (8 cm).
 - I filtri temporali non aiutano: `kalman` peggiora il Vicon di 1–2 cm, `ema` è neutro. Il banco Vicon a 15 Hz con passo di 33 ms riusa ogni frame due volte.
-- Su Panoptic il tracking è già al massimo con tutte le configurazioni (0 cambi di ID), quindi questo banco non distingue i metodi di fusione. Servirebbero take più difficili.
+- Su tutte e 6 le sequenze Panoptic (`--grid panoptic`, 15 configurazioni) il tracking è quasi al massimo con qualsiasi parametro: 0 cambi di ID, salvo 1–3 su build1, e DetRe 98–100%, anche con 7 persone. Il default (`ray`, filtro `none`) è il migliore o pari al migliore ovunque.
+  - `median` è sempre il peggiore: +0,2…0,7 cm.
+  - `assoc.min_views_new=3` perde persone: −6% di DetRe su sports1 e office1.
+  - `robust`/`legacy` senza `meta` fanno 0,1–0,4 cm peggio di `ray`.
+  - Gli altri parametri (gate, cluster, merge, torso, min-conf, filtri) cambiano al massimo ±0,1 cm.
 
 **Prossimi passi possibili:**
 - dare le posizioni delle camere da config, così `ray` funziona anche in `format=legacy`;

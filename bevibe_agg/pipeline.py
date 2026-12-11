@@ -20,7 +20,9 @@ class Pipeline:
     def topics(self) -> List[str]:
         return self.decoder.topics()
 
-    def feed(self, topic: str, msg) -> Optional[dict]:
+    def feed(self, topic: str, msg, smplx: bool = True) -> Optional[dict]:
+        """One input message; returns the output message when a step is due. `smplx=False` skips the SMPL-X fit of
+        this step (the live runner does it when it falls behind: the people then have no `smplx` field)."""
         frame = self.decoder.feed(topic, msg)
         if frame is None:
             if topic.endswith('/meta'):
@@ -30,8 +32,8 @@ class Pipeline:
         if not self.agg.due(frame.t):
             return None
         people, frame_ids = self.agg.step(frame.t)
-        smplx = None
-        if self.smplx is not None:
+        fit, smplx = smplx, None
+        if self.smplx is not None and fit:
             smplx = {pid: self.smplx.fit(pid, xyz, tr.ext) for pid, xyz, tr in people}
             self.smplx.forget({tr.id for tr in self.agg.tracks})
         return to_message(frame.t, people, frame_ids, smplx)
