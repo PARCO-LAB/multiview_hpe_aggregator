@@ -119,7 +119,7 @@ Sulla precisione: i keypoint misurati del nuovo nodo hanno ~7 cm di errore media
 - `fusion/`, `filter/` (FLK, Butterworth, Savitzky-Golay, tracker), `skeleton/skeleton.py` (classe `Skeleton` sui 18 punti), `util/constant.py` (`KEY_*`, `Joints`, `VALID_BOXES` del laboratorio ICE per topic), `util/GlobalOption.py` (tutte le soglie e le convenzioni d'asse).
 - `sync_*_aggregator.py`, `OpenPTrack.py`, `run_*panoptic*`, `run_tests.bash`, `merge_json.py`, `to_viewer.py`: esperimenti offline del 2024-25 (dataset Panoptic, confronto con OpenPTrack / Carraro 2018).
 - `tool/from_3d_to_25d.py`: il republisher 2.5D. `tool/json_publisher*.py`: replay di vecchie registrazioni in un formato diverso (chiavi `people`, `i`, timestamp in ns); **non** legge i `lam_*.json`.
-- `bench/`: banchi di prova (sezione 6): `run.sh`, `replay.py`, `mosquitto.conf` comuni; `vicon/` (una persona, Vicon) e `panoptic/` (più persone, CMU Panoptic), ognuno con `cfg/` e `data/`; uscite in `bench/out/<banco>/` (ignorata da git). `deploy/chunked_push.py`: caricamento di immagini sul registry GitLab (sezione 7).
+- `bench/`: banchi di prova (sezione 6): `run.sh`, `replay.py`, `mosquitto.conf` comuni; `vicon/` (una persona, Vicon), `panoptic/` e `panoptic_<sequenza>/` (più persone, CMU Panoptic, sezione 6.4), ognuno con `cfg/` e `data/`; `panoptic_all.sh` (una configurazione su tutte le sequenze Panoptic); uscite in `bench/out/<banco>/` (ignorata da git). `deploy/chunked_push.py`: caricamento di immagini sul registry GitLab (sezione 7).
 
 ### Problemi noti (verificati l'11-12-2026)
 1. **Su `master` il percorso live MQTT è rotto.** Dal commit `52078b8` (31-07-2024) `core.py` e `physics_aggregator.py` chiamano `subscriber.get_skeletons_interval_timestamp(...)`, che esiste solo in `BasicJsonCommunication`. `MqttCommunication` non ce l'ha, quindi con `--subscriber mqtt` il loop logga errori e non pubblica nulla. L'ultimo commit che funziona in live è `346fd94` (= produzione).
@@ -279,6 +279,38 @@ $R panoptic wip-new $NEW                               # working tree
 - **COMETH v6 non regge il tempo reale con 3 persone:** in 60 s pubblica ~280 messaggi (~160 con persone) contro ~700 dell'aggregatore 2023, e logga `'NoneType' object is not iterable` a ogni finestra persa. Con `--max-dt 300` la recall sale all'86%, ma l'errore resta 17,6 cm e i cambi di ID 107: non è solo la frequenza. Il carico dipende dalla CPU: parco06 ha 8 core; la CPU del cluster ICE non è nota.
 - I vecchi risultati offline in `panoptic-toolbox/results/*.csv` (HOTA, 2024-25: COMETH meglio di befine) vengono da script offline (`sync_*_aggregator.py`) e da un'altra metrica. Non sono confrontabili con questo banco, che gira in tempo reale come in produzione.
 - La GT Panoptic è OpenPose triangolato, non marker: l'errore assoluto non è confrontabile col Vicon, i confronti fra metodi sì.
+
+#### Altre sequenze Panoptic (`bench/panoptic_<sequenza>/`)
+
+Cinque sequenze in più, stesse Kinect 6–10, 60 s ciascuna, stesso formato e stesso mondo di `bench/panoptic` (`170407_haggling_a1`). Finestre scelte dove ci sono più persone o più entrate/uscite; comandi per rigenerare nel `data/README.md` di ognuna (dati solo in locale).
+
+| Banco | Frame HD | Persone | Difficoltà |
+|---|---|---|---|
+| `panoptic` (`170407_haggling_a1`) | 3400–5200 | 3, 6 identità | entrate/uscite |
+| `panoptic_160422_ultimatum1` | 11573–13373 | 7 sempre | affollato, occlusioni |
+| `panoptic_161029_sports1` | 1737–3537 | 0–2, 4 identità | movimenti veloci, entrate/uscite |
+| `panoptic_161029_build1` | 7047–8847 | 2 | vicini, piegati/accovacciati |
+| `panoptic_170915_office1` | 3452–5252 | 1 | controllo a una persona |
+| `panoptic_170407_office2` | 2050–3850 | 1 | controllo a una persona (niente vecchio nodo) |
+
+- Scartate: `161029_tools1` (i video Kinect 7–10 sul NAS sono danneggiati, si decodificano solo i primi frame; mancano anche i jpg di 8 e 10), `160906_band4` (senza `ksynctables`), `171204_pose1_sample` (senza Kinect).
+- **Una configurazione su tutte le sequenze:** `[REV=... RAW3D=... AGGREGATOR=... AGG_ARGS=...] bench/panoptic_all.sh <etichetta> [new|old] [smplx]`. Lancia `run.sh` su ogni banco, valuta con `eval_multi.py` e stampa una riga per sequenza (`BENCHES="..."` per limitarle). ~75 s per sequenza.
+
+**Risultati (11-12-2026, un giro, tempo reale su parco06):** DetRe / cambi ID / mediano.
+
+| Catena | haggling (3) | ultimatum1 (7) | sports1 | build1 | office1 | office2 |
+|---|---|---|---|---|---|---|
+| nuovo nodo, Kinect singole (mediano) | 4,9–6,2 cm | 5,5–7,0 cm | 4,6–6,8 cm | 5,0–6,2 cm | 4,6–5,8 cm | 4,8–5,5 cm |
+| vecchio nodo, Kinect singole (mediano) | 10,7–19,8 cm | 8,2–12,1 cm | 9,6–13,5 cm | 15,8–16,9 cm | 11,1–19,6 cm | – |
+| aggregatore 2023, nuovo nodo | 94% / 11 / 3,7 cm | 52% / 122 / 5,3 cm | 91% / 34 / 5,1 cm | 94% / 11 / 3,9 cm | 99% / 1 / 3,5 cm | 99% / 0 / 4,2 cm |
+| aggregatore 2023, vecchio nodo | 93% / 31 / 11,9 cm | 40% / 176 / 9,5 cm | 88% / 31 / 9,2 cm | 95% / 52 / 13,5 cm | 99% / 16 / 8,4 cm | – |
+| produzione v6 (COMETH), nuovo nodo | 35% / 101 / 17,7 cm | 13% / 159 / 21,7 cm | 61% / 83 / 12,4 cm | 69% / 121 / 10,3 cm | 83% / 2 / 5,4 cm | 91% / 18 / 8,1 cm |
+| produzione v6, vecchio nodo | 31% / 85 / 23,7 cm | 9% / 118 / 24,4 cm | 46% / 125 / 21,8 cm | 35% / 110 / 28,9 cm | 35% / 6 / 12,3 cm | – |
+| nuovo aggregatore `bevibe_agg` (working tree 11-12 sera), `format=both` | 98% / 0 / 3,6 cm | 100% / 0 / 4,8 cm | 100% / 0 / 4,9 cm | 98% / 2 / 3,3 cm | 100% / 0 / 3,2 cm | 100% / 0 / 3,6 cm |
+
+- Con 7 persone gli aggregatori vecchi non reggono il tempo reale: in 60 s il 2023 pubblica ~295 messaggi e COMETH ~60, contro i ~1000 del 2023 con 1–2 persone. `bevibe_agg` pubblica 1800 messaggi su ogni sequenza.
+- Fra un giro e l'altro dello stesso banco i numeri in tempo reale cambiano un po' (aggregatore 2023 su haggling: 96%/7 il primo giro, 94%/11 questo).
+- Gli offset trovati da `eval_multi` sono −20…−60 ms su tutte le sequenze (latenza della catena + sincronizzazione Kinect).
 
 ---
 
