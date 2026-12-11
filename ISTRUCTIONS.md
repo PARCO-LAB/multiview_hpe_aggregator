@@ -166,7 +166,12 @@ Il `.venv` è già creato e funziona. Con versioni diverse (es. nimblephysics re
 - `images/nx{4,5,6}/`: frame estratti di `s0_lift` (`index.csv` con timestamp epoch ns, `color/`, `depth_u16/`, `intrinsics.csv`), HD2K 2208×1242.
 - Il mondo Vicon ha Z verso l'alto. Le tre camere hanno timestamp sincronizzati.
 
-**Registrazioni del nuovo nodo** su `s0_lift` (formato vecchio, mondo Vicon) già pronte in `bench/vicon/data/nx{4,5,6}_s0_lift_new.json`. Si rigenerano con `mqtt_maeve_cpp/tool/record_legacy.py` (sezione 6.2).
+**Registrazioni del nuovo nodo** su `s0_lift` (mondo Vicon) già pronte in `bench/vicon/data/`, per ogni camera tutti e tre i flussi di `format=both`, dalla stessa esecuzione:
+- `nxN_s0_lift_new.json`: formato vecchio (`continuousState`), il topic `.../3d`;
+- `nxN_s0_lift_smplx.json`: messaggi `.../3d/smplx` (parametri SMPL-X, 55 giunti, 26 keypoint Halpe con confidenza);
+- `nxN_meta.json`: messaggio `.../3d/meta` (nomi di giunti e keypoint, estrinseci, K).
+
+Formati e comando per rigenerarle: `bench/vicon/data/README.md` e sezione 6.3.
 
 **`bench/vicon/cfg/`**: `E_nxN.txt`/`K_nxN.txt` (estrinseci e K puliti; `genfromtxt` non digerisce le virgole finali dei file originali), config dei tre republisher, config dell'aggregatore (topic `befine/nx4..6`, publish MQTT su `befine/aggregated`) e mosquitto (porta 18831).
 
@@ -180,8 +185,13 @@ OLD="$V/nx4/lam_s0_lift_zed.json $V/nx5/lam_s0_lift_zed.json $V/nx6/lam_s0_lift_
 
 REV=346fd94 RAW3D=1 $B/run.sh prod-new $NEW     # come in produzione (v6): legge .../3d, niente 2.5D
 REV=346fd94 RAW3D=1 $B/run.sh prod-old $OLD
+REV=117e047 CONVERT=false $B/run.sh agg23-new $NEW   # aggregatore 2023 senza 2.5D (il codice 2023 non ha RAW3D)
 $B/run.sh wip-new $NEW                           # working tree di questo repo
-# opzioni: RAW3D=0 + CONVERT=true|false (passa dal republisher, con o senza 2.5D), AGGREGATOR=standard,
+
+# con i flussi SMPL-X (format=both): coppie topic=file in più dopo i tre file
+EXTRA=""; for n in 4 5 6; do EXTRA="$EXTRA befine/nx$n/3d/smplx=$B/data/nx${n}_s0_lift_smplx.json befine/nx$n/3d/meta=$B/data/nx${n}_meta.json"; done
+$B/run.sh wip-smplx $NEW $EXTRA
+# opzioni: RAW3D=0 + CONVERT=true|false (passa dal republisher, con o senza 2.5D), AGGREGATOR=standard|cometh,
 #          AGG_ARGS="--enable-filter", IMAGE=<immagine docker> per far girare un'immagine pubblicata
 
 .venv/bin/python ../mqtt_maeve_cpp/tool/eval_aggregator.py \
@@ -193,7 +203,7 @@ $B/run.sh wip-new $NEW                           # working tree di questo repo
 `run.sh` fa questo:
 1. avvia mosquitto in Docker (`eclipse-mosquitto:2`, network host);
 2. avvia tre republisher (codice del 2023) e l'aggregatore, da una copia della revisione scelta, con `COMETH` collegato;
-3. ripubblica le registrazioni al ritmo originale (`replay.py`, ~30 s);
+3. ripubblica le registrazioni al ritmo originale (`replay.py`, ~30 s). I file con un solo oggetto JSON (`meta`) vengono pubblicati una volta, retained, prima del flusso, come fa il nodo all'avvio;
 4. registra `befine/aggregated` in `out/<label>_agg.jsonl`; log in `out/`.
 
 `eval_aggregator.py` sincronizza ogni serie con il Vicon (offset che minimizza la mediana) e stampa errore mediano, MPJPE, PCK@10/20 cm e copertura. Con più persone in un messaggio usa quella con più giunti validi.
@@ -210,6 +220,7 @@ $B/run.sh wip-new $NEW                           # working tree di questo repo
 
 Valori per giunto: `bench/vicon/reference/2026-12-11_s0_lift.json`. Le etichette `v6image(raw3d) run1/run2` sono due giri della stessa catena di produzione.
 
+- **Riprova con le registrazioni attuali (11-12-2026, dopo l'aggiunta dei flussi SMPL-X):** aggregatore 2023 senza 2.5D 5,8 cm (79%), produzione v6 10,8 cm (45%). Stessa produzione con anche `smplx`/`meta` sui sotto-topic: 10,8 cm, identica. **`format=both` non disturba l'aggregatore di produzione** (si iscrive a `<topic>/3d` esatto).
 - **Variabilità:** l'aggregatore lavora in tempo reale, quindi fra un giro e l'altro c'è circa 1 cm di differenza. Lo stesso codice v6 in locale ha dato 10,5–10,6 cm (nuovo) e 16,0–16,5 (vecchio). Confronta sempre più giri o più take.
 - **Lettura:**
   - la fusione semplice sulle misure 3D del nuovo nodo (5,9 cm) batte ogni camera singola e COMETH (9,9 cm);
@@ -222,11 +233,13 @@ Serve la GPU di parco06 (RTX 4090) e un ambiente con `onnxruntime-gpu`. Quello u
 
 ```bash
 cd /home/emartini/mqtt_maeve_cpp
-python tool/record_legacy.py --frames $V/images/nx4 --extrinsics $V/nx4/extrinsics_final.txt \
-    --smplx-model <SMPLX_NEUTRAL.npz> --models-dir <dir modelli> --preset lightweight --out nx4_s0_lift_new.json
+python tool/record.py --frames $V/images/nx4 --extrinsics $V/nx4/extrinsics_final.txt --node nx4 \
+    --smplx-model <SMPLX_NEUTRAL.npz> --models-dir <dir modelli> --preset lightweight \
+    --out nx4_s0_lift_new.json --out-smplx nx4_s0_lift_smplx.json --out-meta nx4_meta.json
 ```
-- Dal NAS legge ~2 frame/s (frame HD2K PNG); il primo avvio compila i motori TensorRT.
-- `record_legacy.py` oggi salva **solo il formato vecchio**. Per la nuova versione va esteso per salvare anche i messaggi `smplx` (`payload.py`, la funzione usata in `node.py` per `topics.smplx`) e `meta`.
+- Ogni uscita è facoltativa; tutte vengono dalla stessa inferenza, con le stesse funzioni di `payload.py` usate da `node.py`.
+- Dal NAS ~3 minuti per camera (frame HD2K PNG); il primo avvio compila i motori TensorRT.
+- TensorRT non è deterministico al bit: una nuova registrazione differisce di qualche cm su alcuni frame.
 - Altri take (multiperson, walk, sit…) esistono solo come SVO: per estrarli serve lo ZED SDK (`pyzed`), che su parco06 non è installato. In alternativa si usa l'immagine x86 del nodo (`mqtt_maeve_cpp/Dockerfile.x86`), che legge SVO direttamente (`-fcamera file.svo`).
 
 ---

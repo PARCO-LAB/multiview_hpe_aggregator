@@ -1,8 +1,13 @@
-"""Replays per-camera legacy recordings (JSON lists of continuousState messages, timestamps in ms) to MQTT at their
-original pace, as the edge nodes would publish them, and records what the aggregator publishes.
+"""Replays per-camera edge node recordings to MQTT at their original pace, as the edge nodes would publish them, and
+records what the aggregator publishes.
+
+Each argument is topic=file. A file holding a JSON list (old-format continuousState messages, or format v1 frame
+messages of <topic>/smplx; timestamps in ms) is streamed, all files merged by timestamp. A file holding one JSON
+object (the <topic>/meta message) is published once, retained, before the stream, as the edge node does at start-up.
 
     python replay.py --port 18831 --out agg.jsonl --record-topic befine/aggregated \
-        befine/nx4/3d=nx4.json befine/nx5/3d=nx5.json befine/nx6/3d=nx6.json
+        befine/nx4/3d=data/nx4_s0_lift_new.json befine/nx4/3d/smplx=data/nx4_s0_lift_smplx.json \
+        befine/nx4/3d/meta=data/nx4_meta.json ...
 """
 import argparse
 import json
@@ -22,10 +27,14 @@ def main():
     ap.add_argument('--speed', type=float, default=1.0)
     args = ap.parse_args()
 
-    msgs = []
+    msgs, retained = [], []
     for pair in args.pairs:
         topic, path = pair.split('=', 1)
-        for m in json.load(open(path)):
+        data = json.load(open(path))
+        if isinstance(data, dict):
+            retained.append((topic, data))
+            continue
+        for m in data:
             msgs.append((float(m['timestamp']), topic, m))
     msgs.sort(key=lambda x: x[0])
 
@@ -44,6 +53,8 @@ def main():
     pub = mqtt.Client(client_id='replay-publisher')
     pub.connect(args.host, args.port)
     pub.loop_start()
+    for topic, m in retained:
+        pub.publish(topic, json.dumps(m), qos=1, retain=True)
     time.sleep(1.0)
 
     t0_data, t0_wall = msgs[0][0], time.time()
