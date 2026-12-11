@@ -156,3 +156,4 @@ cython_debug/
 results/
 tmp/
 COMETH/
+bench/vicon/out/

@@ -1,0 +1,288 @@
+# ISTRUCTIONS: contesto per lavorare su questo repo
+
+Scritto l'11-12-2026, alla fine della sessione che ha messo in produzione il nuovo nodo edge (v6) e ha confrontato vecchio e nuovo nodo con l'aggregatore. È pensato per una nuova sessione di Claude Code (o per chi riprende il lavoro): spiega il sistema, i repo, come testare e come pubblicare.
+
+**Prossimo obiettivo:** una nuova versione dell'aggregatore che usi anche i dati SMPL-X pubblicati dai nuovi nodi edge (sezione 8).
+
+---
+
+## 1. Repo, remoti e cartelle
+
+| Cosa | Dove | Note |
+|---|---|---|
+| **Questo repo (aggregatore)** | `/home/emartini/multiview_hpe_aggregator` | `origin` = GitHub `git@github.com:PARCO-LAB/multiview_hpe_aggregator.git`, `master` = versione più recente; il lavoro nuovo va sul branch **`bevibe-aggregator`**. |
+| Mirror GitLab dell'aggregatore | `gitlab.com/ice_laboratory/ice-equipment/opera4.0/befine/multiview_hpe_aggregator` | **Vecchio**: fermo al 19-05-2023 (`117e047`). Non è la fonte di verità. |
+| **COMETH** (dipendenza) | `./COMETH` (clone di `git@github.com:PARCO-LAB/COMETH.git`, ignorato da git) | Va tenuto **a una revisione compatibile** (sezione 5). |
+| **Nodo edge v2 (Python)** | `/home/emartini/mqtt_maeve_cpp`, branch `bevibe-edge-node` | Remoti: `origin` = GitHub `PARCO-LAB/mqtt_maeve_cpp` (ssh), `ice` = mirror GitLab `ice_laboratory/ice-equipment/opera4.0/befine/mqtt_maeve_cpp`. Il tag git `v6` = codice dell'immagine `befine-edge:v6`. Ha un suo `CLAUDE.md`: leggilo. |
+| Manifest Kubernetes di produzione | GitLab `ice_laboratory/ice-software/data-collection-architecture/ice-configuration` | `jetson_cluster/01_befine_edge.yml`, `jetson_cluster/02_befine_republisher.yml`, `80_befine_aggregator.yml`. `master` è protetto (serve un Maintainer): si lavora con merge request. **Il repo contiene credenziali in chiaro: non copiarle mai altrove.** |
+| Registry immagini di produzione | `registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/` | `befine-edge` (v1…v6, `republisher-25d`), `befine-aggregator` (v1…v7, `befine-republisher-25d`), `befine-viewer`. |
+| Docker Hub del laboratorio | `parcolab/images` (privato) | Nuovo nodo = `maeve-mqtt-befine2.0`, vecchio = `maeve-mqtt-befine1.0`. Password: chiederla all'utente con l'inserimento sicuro, mai salvarla. |
+| Dataset Vicon BeFine | NAS montato in `~/nas` (`//parconas.di.univr.it/MAEVE`), cartella `~/nas/BEFINE/validation_04_02_2022/` | Sezione 6. |
+
+L'utente GitLab è `DoctorMartins9` con ruolo **Developer** sul gruppo `ice_laboratory`: può pushare branch e immagini, non può pushare su branch protetti.
+
+---
+
+## 2. Il sistema in produzione (cluster ICE, progetto OPERA/BeFine)
+
+```
+ZED  ──►  nodo edge (Jetson)  ──MQTT──►  [republisher 2.5D]  ──MQTT──►  aggregatore  ──Kafka──►  consumatori OPERA
+          befine-edge:vN                 befine-edge:republisher-25d     befine-aggregator:v6         + viewer
+          pubblica befine/jetsonzedXX/3d   ripubblica befine/jetsonzedXX   legge .../3d (vedi sotto)
+```
+
+- **Jetson:** `jetsonzed03`…`09`, Xavier NX, JetPack 5.0.2 (L4T R35.1), IP `10.197.18.203-209`. Non sono raggiungibili da parco06/parco07. Girano in un cluster **K3s** (`--docker`). Il README in `ice-configuration/jetson_cluster/` dice che nel marzo 2025 il cluster era senza master dopo un blackout: lo stato attuale va chiesto al team ICE (Marco Panato, Carlo Tadiello).
+- **Nodo edge (`01_befine_edge.yml`):** Deployment `befine-edge`, namespace `befine`, `replicas: 2`, `nodeSelector befine=true`, privilegiato. Monta `hostPath /home/jetson/parco/configuration` su `/mnt/nas`, dove stanno `config.ini` ed estrinseci della Jetson. Nessun `command`: parte con il CMD dell'immagine `./pub_kp3d -fconf /mnt/nas/config.ini` da `/mqtt_maeve_cpp_bin`.
+  - `v5` = vecchio nodo C++ (trt_pose). `v6` = nuovo nodo Python, drop-in: stesso CMD, config, topic e formato. Il passaggio `v5 → v6` è la **MR !1** di `ice-configuration`, da far approvare e applicare al team ICE.
+- **Broker MQTT:** RabbitMQ con plugin MQTT (MQTT 3.1.1, QoS 0), utente `befine` (credenziali nei config del cluster, non qui). Topic dei nodi: `befine/jetsonzedXX/3d`.
+- **Republisher (`02_befine_republisher.yml`):** immagine `befine-edge:republisher-25d` (codice `tool/from_3d_to_25d.py` del 2023). Legge `befine/jetsonzedXX/3d` e ripubblica su `befine/jetsonzedXX` con la conversione "2.5D": ogni giunto viene spostato sul piano di profondità del bacino (nel frame camera, corretto per la gravità), poi riportato nel mondo. Usa `/mnt/nas/extrinsics.txt` e `/mnt/nas/intrinsics.txt` della Jetson.
+- **Aggregatore (`80_befine_aggregator.yml`):** immagine `befine-aggregator:v6`, x86, costruita il 30-07-2024 dal commit `346fd94` di questo repo, CMD `python3 multip_aggregator.py --config /mnt/nas/config.ini --subscriber mqtt --log ERROR`, quindi l'aggregatore di default **COMETH**. Pubblica su Kafka `opera_data_human_pose_aggregator`.
+  - **Attenzione:** l'immagine v6 è stata costruita con una modifica **non committata**: `ENABLE_PATCH_FOR_ICE = True` in `communication/mqtt_communication.py`. Con il flag attivo il subscriber aggiunge `/3d` a ogni topic della config, quindi **in produzione l'aggregatore legge direttamente l'uscita 3D dei nodi e il republisher 2.5D non è nel suo percorso**.
+  - `befine-aggregator:v7` è più vecchia della v6 (16-07-2024, commit `68981dd`), nonostante il numero.
+  - **Config di produzione** (ConfigMap `befine-aggregator-cm` in `80_befine_aggregator.yml`, montata come `config.ini`):
+    - subscribe MQTT su `icerabbitmq.rabbitmq-system.svc.cluster.local:1883`, utente `befine`, topic `["befine/jetsonzed03", …, "befine/jetsonzed09"]`, a cui il flag aggiunge `/3d`;
+    - publish Kafka `kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092`, topic `opera_data_human_pose_aggregator`, utente `befine-aggregator`, `SASL_PLAINTEXT` + SCRAM, `auth=true`;
+    - `step-init=67`, `window=67`;
+    - 1 replica, limiti 2 GiB / 1 CPU.
+
+    Le password stanno in Secret Kubernetes e in chiaro nella ConfigMap: non copiarle.
+- **Viewer (`81_befine_viewer.yml`):** immagine `befine-viewer:v3` (19-05-2023, x86), codice nel repo GitLab `ice_laboratory/ice-equipment/opera4.0/befine/befine-viewer`; il bridge è `complete_viewer_ts/republish.py`, l'app web è TypeScript/three.js. Il bridge Python legge da **due sorgenti** e inoltra tutto al browser via websocket (porta 31678), con l'interfaccia su `befine-viewer.10.197.18.10.nip.io`:
+  - **MQTT `befine/#`** (`MQTT_TOPICS`, `convert: false`): ogni messaggio dei nodi e del republisher, inoltrato così com'è;
+  - **Kafka `opera_data_human_pose_aggregator`**: l'uscita dell'aggregatore, convertita da `con` a `continuousState` (`format_conversion`).
+
+  Quindi l'uscita Kafka dell'aggregatore **deve restare nel formato attuale** (`con` a 18 punti) per il viewer.
+
+---
+
+## 3. Cosa pubblica il nodo edge v2 (input della nuova versione)
+
+Riferimento completo: `/home/emartini/mqtt_maeve_cpp/README.md` § MQTT interface, e `bevibe_edge/payload.py`.
+
+`[MQTT] format` nel `config.ini` della Jetson sceglie quali topic escono:
+
+| `format` | Topic pubblicati |
+|---|---|
+| `legacy` (**default**, è quello attivo in produzione) | solo i topic del vecchio nodo: `<topic>` (`continuousState`), `<topic>/options`, dump `<topic>/options/*` |
+| `smplx` | `<topic>/smplx` (un messaggio per frame), `<topic>/meta` (retained), `<topic>/status` (retained, last will), `<topic>/dump/*` |
+| `both` | tutti e due gli insiemi |
+
+In produzione `<topic>` = `befine/jetsonzedXX/3d`, quindi con `format=both` arriverebbero anche `befine/jetsonzedXX/3d/smplx` e `.../3d/meta`. **Per usare SMPL-X nel cluster serve aggiungere `format=both` nella sezione `[MQTT]` dei `config.ini` delle Jetson** (`/home/jetson/parco/configuration/config.ini`). Senza `format=both` i nodi pubblicano solo il formato vecchio.
+
+**Decisione (utente, 11-12-2026): `format=both` si può attivare.** Va fatto sulle Jetson del cluster (non raggiungibili da parco06), insieme al team ICE. Il viewer si iscrive a `befine/#`, quindi riceverà anche i nuovi topic: prima di attivarlo, controlla che la sua app web ignori i topic che non conosce e che il traffico in più (un messaggio `smplx` per frame per camera) sia accettabile.
+
+**Formato vecchio** (quello che l'aggregatore legge oggi):
+```json
+{"continuousState": [[[x,y,z], [], ... 18 voci ...], ...], "frame_id": 812, "timestamp": 1643975864711, "timestamp_pub": 1643975864790}
+```
+18 punti per persona in quest'ordine: nose, l/r ear, l/r shoulder, l/r elbow, l/r wrist, l/r hip, l/r knee, l/r ankle, neck, mid shoulders, mid hips (`util/constant.py: Joints`). `[]` = non misurato. Metri, frame mondo (con estrinseci), timestamp in **ms**. Il nuovo nodo li riempie con i keypoint misurati (RTMPose Halpe26 + profondità), non con giunti di modello.
+
+**Formato SMPL-X** (`<topic>/smplx`, `version` 1):
+```json
+{"version": 1, "node": "...", "frame_id": 812, "timestamp": 1643975864711, "timestamp_pub": 1643975864790,
+ "frame": "world",
+ "people": [{"id": 3, "score": 0.93,
+   "pelvis": [x,y,z], "global_orient": [3],
+   "body_pose": [63], "left_hand_pose": [45], "right_hand_pose": [45], "jaw_pose": [3],
+   "betas": [16], "expression": [10],
+   "joints": [[x,y,z], ...],
+   "keypoints": [[x,y,z,c], null, ...]}]}
+```
+- `id`: stabile finché la persona è tracciata **dal singolo nodo**; non è un id globale.
+- `pelvis` e `global_orient` sono nel `frame` (mondo); le altre pose sono relative al giunto padre (axis-angle).
+- SMPL-X neutro, `use_pca=False`, `flat_hand_mean=True`; `transl = pelvis - J0(betas)`.
+- `joints`: giunti SMPL-X dopo la forward kinematics (55 di default); nomi e ordine in `<topic>/meta`.
+- `keypoints`: i 26 keypoint Halpe26 **misurati**, `[x,y,z,confidenza]` nel `frame`, `null` se non misurati (nomi in `meta.keypoint_names`). Per la triangolazione e la fusione multi-vista conviene usare questi: i `joints` sono un modello adattato.
+- `<topic>/meta` (retained): versione, `frame` (`world`/`camera`), matrice estrinseci, `joint_names`, `keypoint_names`, impostazioni SMPL-X, info camera.
+
+Sulla precisione: i keypoint misurati del nuovo nodo hanno ~7 cm di errore mediano per camera, mentre i giunti SMPL-X ~13 cm. La differenza viene soprattutto dalla definizione dei giunti: quelli SMPL-X sono dentro il corpo, i marker Vicon sulla pelle.
+
+---
+
+## 4. Struttura di questo repo (aggregatore)
+
+- `multip_aggregator.py`: entry point di produzione. Argomenti con `tap`: `--config`, `--subscriber mqtt|kafka|none`, `--publisher`, `--aggregator cometh|standard` (default `cometh`), `--enable-filter` (FLK in coda), `--single`, `--log`. Legge la config INI (`[SUBSCRIBE-COMMUNICATION]` con `topic` = lista JSON, `[PUBLISH-COMMUNICATION]` con `communicator=mqtt|kafka`, `[GENERAL]` `step-init`, `window`). Nota: la password del publisher viene letta con `[1:-1]` (toglie le virgolette).
+- `core.py`, classe `Aggregator`, il percorso "standard":
+  1. il loop si sveglia su `subscriber.event`;
+  2. prende l'ultimo messaggio per coda (`get_skeletons_interval*`);
+  3. filtra gli scheletri con `processable` (VALID_BOXES);
+  4. fa la fusione spaziale (`fusion/spatial_fusion.py`: clustering per distanza, mediana);
+  5. fa la fusione temporale (`fusion/temporal_fusion.py`: tracking + EMA/filtri);
+  6. pubblica `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`.
+- `physics_aggregator.py`, classe `DynamicAggregator`, cioè COMETH:
+  1. per ogni camera associa le misure ai modelli `DynamicSkeleton` con l'ungherese (`LSA_TRESHOLD`);
+  2. crea un modello nuovo per ogni misura non associata e cancella i modelli dopo `COMETH_TIMEOUT`;
+  3. scarta outlier e punti sotto il pavimento;
+  4. `fit_model`: IK convessa su un modello biomeccanico (`nimblephysics` + `cvxpy`, file `COMETH/bsm.osim`, `BODY12/BODY15*.xml`), usando solo 12 dei 18 punti (`self.mapping`);
+  5. pubblica nello stesso formato `con`, senza il collo.
+- `communication/`: `mqtt_communication.py` (subscriber/publisher live; `ENABLE_PATCH_FOR_ICE`, `KNOWN_CAMERA_POSITIONS`), `kafka_communication.py`, `simple_json_communication.py` (`BasicJsonCommunication`, sorgente offline da file JSON, usata dai test Panoptic), `json_communication.py` (vecchia).
+- `fusion/`, `filter/` (FLK, Butterworth, Savitzky-Golay, tracker), `skeleton/skeleton.py` (classe `Skeleton` sui 18 punti), `util/constant.py` (`KEY_*`, `Joints`, `VALID_BOXES` del laboratorio ICE per topic), `util/GlobalOption.py` (tutte le soglie e le convenzioni d'asse).
+- `sync_*_aggregator.py`, `OpenPTrack.py`, `run_*panoptic*`, `run_tests.bash`, `merge_json.py`, `to_viewer.py`: esperimenti offline del 2024-25 (dataset Panoptic, confronto con OpenPTrack / Carraro 2018).
+- `tool/from_3d_to_25d.py`: il republisher 2.5D. `tool/json_publisher*.py`: replay di vecchie registrazioni in un formato diverso (chiavi `people`, `i`, timestamp in ns); **non** legge i `lam_*.json`.
+- `bench/vicon/`: banco di prova Vicon (sezione 6). `deploy/chunked_push.py`: caricamento di immagini sul registry GitLab (sezione 7).
+
+### Problemi noti (verificati l'11-12-2026)
+1. **Su `master` il percorso live MQTT è rotto.** Dal commit `52078b8` (31-07-2024) `core.py` e `physics_aggregator.py` chiamano `subscriber.get_skeletons_interval_timestamp(...)`, che esiste solo in `BasicJsonCommunication`. `MqttCommunication` non ce l'ha, quindi con `--subscriber mqtt` il loop logga errori e non pubblica nulla. L'ultimo commit che funziona in live è `346fd94` (= produzione).
+2. **`master` è configurato per Panoptic, non per ICE.** `util/GlobalOption.py` ha `HEIGHT_AXIS = 1`, `ARROW_UP = -1` (Y verso il basso). Il mondo ICE/BeFine/Vicon ha **Z verso l'alto** (`HEIGHT_AXIS = 2`, `ARROW_UP = 1`). Con i valori di master il filtro "sotto il pavimento" in COMETH scarta punti a caso.
+3. **`ENABLE_PATCH_FOR_ICE`** è `False` nel codice e `True` nell'immagine di produzione. Va reso un'opzione di config, non una costante da cambiare a mano.
+4. **`tool/from_3d_to_25d.py` su `master` non parte** (`communication` non esporta più `JsonCommunication`). Il banco usa quello del commit `117e047`, uguale a quello dell'immagine di produzione.
+5. **`json_aggregator.py` (offline vecchio) è stale:** non è allineato a `core.py` e va in crash con `--publisher none`.
+6. **`VALID_BOXES` e `KNOWN_CAMERA_POSITIONS`** sono cablati per i topic `befine/jetsonzed0X`. Per altri dataset usa topic diversi (es. `befine/nx4`), così il controllo delle box viene saltato.
+7. COMETH non pubblica il collo (indice 15): nelle valutazioni conta 12 giunti invece di 13.
+
+---
+
+## 5. Ambiente di sviluppo
+
+Python **3.10** (il codice usa `X | None`). Versioni fissate da COMETH: `torch 1.13.1`, `nimblephysics 0.10.36`, `cvxpy 1.2.1`, `numpy 1.21.6`. Servono anche `scipy 1.10.1` (le scipy più nuove rompono `cvxpy 1.2.1`) e `paho-mqtt 1.6.1` (la 2.x cambia l'API). Ricetta usata (con `uv`, già installato in `~/.local/bin`):
+
+```bash
+cd /home/emartini/multiview_hpe_aggregator
+uv venv -p 3.10 .venv
+uv pip install -p .venv/bin/python torch==1.13.1 --index-url https://download.pytorch.org/whl/cpu
+uv pip install -p .venv/bin/python nimblephysics==0.10.36 cvxpy==1.2.1 numpy==1.21.6 scipy==1.10.1 \
+    scikit-learn==1.2.2 pandas==1.5.3 matplotlib kafka-python paho-mqtt==1.6.1 pykalman typed-argument-parser requests
+```
+
+Il `.venv` è già creato e funziona. Con versioni diverse (es. nimblephysics recente) `DynamicSkeleton()` va in core dump.
+
+**COMETH**: `physics_aggregator.py` carica `COMETH/BODY12.xml` e importa `from COMETH import ...` dalla cartella `./COMETH`. Le revisioni recenti di COMETH (2026) hanno cambiato struttura e **non funzionano** con questo repo. Revisioni utili:
+- `a5593b0` (gennaio 2025): compatibile con `master`, è quella attualmente in checkout;
+- `a30895c` (30-07-2024): la più vicina all'immagine di produzione v6.
+
+`git -C COMETH checkout <rev>`.
+
+---
+
+## 6. Test: banco Vicon (`bench/vicon/`)
+
+**Dati** (NAS): `~/nas/BEFINE/validation_04_02_2022/`
+- `json_vicon/s{0,1,2}/<take>.json`: ground truth Vicon a 100 Hz, formato `con` con gli stessi 18 indici.
+- `nx4/`, `nx5/`, `nx6/`: per ogni camera
+  - `extrinsics_final.txt` (4x4 camera→mondo, metri, virgole);
+  - `intrinsics*.txt`;
+  - gli SVO ZED di 3 soggetti × 12 take: `lam_s{0,1,2}_{lift,sit,walk,multiperson,...}_zed.svo`;
+  - per `s0_lift` l'uscita del vecchio nodo, `lam_s0_lift_zed.json`.
+- `images/nx{4,5,6}/`: frame estratti di `s0_lift` (`index.csv` con timestamp epoch ns, `color/`, `depth_u16/`, `intrinsics.csv`), HD2K 2208×1242.
+- Il mondo Vicon ha Z verso l'alto. Le tre camere hanno timestamp sincronizzati.
+
+**Registrazioni del nuovo nodo** su `s0_lift` (formato vecchio, mondo Vicon) già pronte in `bench/vicon/data/nx{4,5,6}_s0_lift_new.json`. Si rigenerano con `mqtt_maeve_cpp/tool/record_legacy.py` (sezione 6.2).
+
+**`bench/vicon/cfg/`**: `E_nxN.txt`/`K_nxN.txt` (estrinseci e K puliti; `genfromtxt` non digerisce le virgole finali dei file originali), config dei tre republisher, config dell'aggregatore (topic `befine/nx4..6`, publish MQTT su `befine/aggregated`) e mosquitto (porta 18831).
+
+### 6.1 Eseguire
+
+```bash
+cd /home/emartini/multiview_hpe_aggregator
+B=bench/vicon; V=~/nas/BEFINE/validation_04_02_2022
+NEW="$B/data/nx4_s0_lift_new.json $B/data/nx5_s0_lift_new.json $B/data/nx6_s0_lift_new.json"
+OLD="$V/nx4/lam_s0_lift_zed.json $V/nx5/lam_s0_lift_zed.json $V/nx6/lam_s0_lift_zed.json"
+
+REV=346fd94 RAW3D=1 $B/run.sh prod-new $NEW     # come in produzione (v6): legge .../3d, niente 2.5D
+REV=346fd94 RAW3D=1 $B/run.sh prod-old $OLD
+$B/run.sh wip-new $NEW                           # working tree di questo repo
+# opzioni: RAW3D=0 + CONVERT=true|false (passa dal republisher, con o senza 2.5D), AGGREGATOR=standard,
+#          AGG_ARGS="--enable-filter", IMAGE=<immagine docker> per far girare un'immagine pubblicata
+
+.venv/bin/python ../mqtt_maeve_cpp/tool/eval_aggregator.py \
+    --vicon $V/json_vicon/s0/lift.json \
+    --aggregated prod-new=$B/out/prod-new_agg.jsonl prod-old=$B/out/prod-old_agg.jsonl \
+    --single new-nx4=$B/data/nx4_s0_lift_new.json old-nx4=$V/nx4/lam_s0_lift_zed.json
+```
+
+`run.sh` fa questo:
+1. avvia mosquitto in Docker (`eclipse-mosquitto:2`, network host);
+2. avvia tre republisher (codice del 2023) e l'aggregatore, da una copia della revisione scelta, con `COMETH` collegato;
+3. ripubblica le registrazioni al ritmo originale (`replay.py`, ~30 s);
+4. registra `befine/aggregated` in `out/<label>_agg.jsonl`; log in `out/`.
+
+`eval_aggregator.py` sincronizza ogni serie con il Vicon (offset che minimizza la mediana) e stampa errore mediano, MPJPE, PCK@10/20 cm e copertura. Con più persone in un messaggio usa quella con più giunti validi.
+
+### 6.2 Risultati di riferimento (`s0_lift`, errore mediano, PCK@10 cm)
+
+| Catena | Vecchio nodo | Nuovo nodo |
+|---|---|---|
+| camere singole nx4 / nx5 / nx6 | 23,2 / 12,2 / 19,6 cm | 7,8 / 6,9 / 6,9 cm |
+| aggregatore 2023 (`117e047`, standard) con 2.5D | 16,5 cm (17%) | 12,3 cm (33%) |
+| aggregatore 2023 senza 2.5D | 12,0 cm (36%) | **5,9 cm (79%)** |
+| **produzione: immagine v6 (COMETH, raw 3D)** | **15,4 cm (20%)** | **9,9 cm (50%)** |
+| codice v6 (`346fd94`) fatto passare dal 2.5D (non in produzione) | 24,7 cm (8%) | 15,9 cm (21%) |
+
+Valori per giunto: `bench/vicon/reference/2026-12-11_s0_lift.json`. Le etichette `v6image(raw3d) run1/run2` sono due giri della stessa catena di produzione.
+
+- **Variabilità:** l'aggregatore lavora in tempo reale, quindi fra un giro e l'altro c'è circa 1 cm di differenza. Lo stesso codice v6 in locale ha dato 10,5–10,6 cm (nuovo) e 16,0–16,5 (vecchio). Confronta sempre più giri o più take.
+- **Lettura:**
+  - la fusione semplice sulle misure 3D del nuovo nodo (5,9 cm) batte ogni camera singola e COMETH (9,9 cm);
+  - il 2.5D peggiora tutto con il nuovo nodo;
+  - COMETH perde precisione probabilmente per la definizione dei giunti del modello biomeccanico rispetto ai marker Vicon. È un'ipotesi da verificare.
+
+### 6.3 Generare nuove registrazioni
+
+Serve la GPU di parco06 (RTX 4090) e un ambiente con `onnxruntime-gpu`. Quello usato in questa sessione era temporaneo; si ricrea con un venv con `onnxruntime-gpu`, `numpy`, `scipy`, `opencv-python` più `pip install -r /home/emartini/mqtt_maeve_cpp/requirements.txt`. I modelli ONNX si scaricano da soli in `--models-dir`; il modello licenziato SMPL-X è in `~/collaborice_ws/src/human_smplx_estimator/human_smplx_estimator/multihmr/models/smplx/SMPLX_NEUTRAL.npz`.
+
+```bash
+cd /home/emartini/mqtt_maeve_cpp
+python tool/record_legacy.py --frames $V/images/nx4 --extrinsics $V/nx4/extrinsics_final.txt \
+    --smplx-model <SMPLX_NEUTRAL.npz> --models-dir <dir modelli> --preset lightweight --out nx4_s0_lift_new.json
+```
+- Dal NAS legge ~2 frame/s (frame HD2K PNG); il primo avvio compila i motori TensorRT.
+- `record_legacy.py` oggi salva **solo il formato vecchio**. Per la nuova versione va esteso per salvare anche i messaggi `smplx` (`payload.py`, la funzione usata in `node.py` per `topics.smplx`) e `meta`.
+- Altri take (multiperson, walk, sit…) esistono solo come SVO: per estrarli serve lo ZED SDK (`pyzed`), che su parco06 non è installato. In alternativa si usa l'immagine x86 del nodo (`mqtt_maeve_cpp/Dockerfile.x86`), che legge SVO direttamente (`-fcamera file.svo`).
+
+---
+
+## 7. Pubblicare
+
+### Codice
+- **GitHub** (`origin`, ssh, funziona già): `git push origin <branch>`. Su `master` di questo repo lavorano più persone (Stefano Aldegheri, Enrico Martini): meglio un branch + PR.
+- **GitLab** (https): `glab` è installato in `~/.local/bin` e autenticato come l'utente (OAuth device flow, token in `~/.config/glab-cli/config.yml`). Per git su https si usa il suo credential helper:
+  ```bash
+  git -c credential.helper= -c credential.helper='!~/.local/bin/glab auth git-credential' push <remote-gitlab> <branch>
+  ```
+  API: `glab api projects/<id>/...` (id utili: `ice-configuration` = 21577360, `befine-images` = 35815929, mirror `mqtt_maeve_cpp` = 44086764, mirror aggregatore = 44086614).
+- Se il login GitLab è scaduto: `glab auth login --hostname gitlab.com --device`; l'utente autorizza il codice su https://gitlab.com/oauth/device.
+
+### Immagini
+- Docker usa `glab` come credential helper per `registry.gitlab.com` (`glab auth configure-docker`, già fatto): `docker pull/push registry.gitlab.com/...` funzionano senza login.
+- Per Docker Hub (`parcolab`): chiedere la password o un token all'utente con l'inserimento sicuro e fare il login in un `DOCKER_CONFIG` temporaneo, poi cancellarlo.
+- **Copiare un'immagine fra registry:** `crane copy` (in `~/.local/bin`) non usa il disco locale. Il caricamento da parco06 verso GitLab però è instabile, e i layer grandi (>1 GB) in un solo PATCH falliscono (token scaduto o TLS chiuso). In quel caso usare `deploy/chunked_push.py <sorgente> <registry.gitlab.com/...:tag>`: carica a pezzi da 64 MB, rinnova il token a ogni pezzo e riprende dopo gli errori.
+- L'immagine dell'aggregatore di produzione è **x86** (gira sul cluster Kubernetes di ICE, non sulle Jetson). I Dockerfile sono `Dockerfile.ice.x86`, `Dockerfile.x86` e `Dockerfile.arm`. Prima di costruire un'immagine controlla i valori di `ENABLE_PATCH_FOR_ICE` e di `GlobalOption.py` (sezione 4).
+- Spazio disco su parco06: le immagini dell'aggregatore pesano ~9 GB; cancellale dopo i test.
+
+### Deploy
+Il deploy si fa cambiando il tag nel manifest di `ice-configuration` con una **merge request** verso `master` (vedi MR !1 per l'edge); il team ICE fa il merge e applica. Non c'è CI. Un deploy in produzione va sempre concordato con l'utente prima di aprire la MR.
+
+---
+
+## 8. Nuova versione: aggregatore SMPL-X (branch `bevibe-aggregator`)
+
+**Decisioni dell'utente (11-12-2026):**
+- si lavora sul branch `bevibe-aggregator` di questo repo;
+- **si parte da zero** e si provano **più metodi di fusione**, confrontati sul banco Vicon (sezione 6), senza dare per scontata né la fusione semplice né COMETH;
+- l'**uscita Kafka resta nel formato vecchio** (`{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`), perché la leggono il viewer e i consumatori OPERA;
+- i nodi edge possono pubblicare `format=both`: l'aggregatore può leggere sia `continuousState` sia `smplx`/`meta`.
+
+### Spunti
+
+Cosa c'è già a disposizione dal nodo edge (`format=both`):
+- **Keypoint misurati** Halpe26 3D con confidenza. Sono il dato più preciso (~7 cm per camera) e la confidenza è utile per pesare le viste: nel nodo, i punti con confidenza ≥ 0,7 sbagliano ~6 cm, quelli sotto 0,5 ~47 cm.
+- **SMPL-X per persona**: `betas` (forma), `body_pose`/`global_orient`/`pelvis`, `joints` 55, `id` locale.
+
+Direzioni naturali:
+1. Fusione multi-vista dei keypoint pesata per confidenza.
+2. Fusione dei parametri SMPL-X: forma (`betas`) consistente per persona; posa fusa o rifittata sui keypoint fusi.
+3. Mantenere l'uscita `con` a 18 punti (o una nuova uscita versionata) per i consumatori Kafka esistenti.
+
+Partire dal percorso live funzionante (`346fd94` + `ENABLE_PATCH_FOR_ICE` come opzione), sistemare i problemi della sezione 4 e usare il banco Vicon per ogni modifica.
+
+---
+
+## 9. Regole
+- Mai scrivere password o token in file, commit, memorie o messaggi. `ice-configuration` contiene credenziali in chiaro: non citarle.
+- Il modello SMPL-X è sotto licenza (solo ricerca): può stare in immagini su registry privati dell'università, non va pubblicato.
+- Cambi alla produzione (manifest, tag, config delle Jetson) solo con l'ok esplicito dell'utente.
+- Chiedere prima di modifiche di sistema su parco06 o sulle Jetson (sudo, servizi, rete).
+
+## 10. Informazioni ancora mancanti
+- Stato attuale del cluster K3s (dopo il blackout del 2025, da chiedere al team ICE) e se la MR !1 (`befine-edge` v5 → v6) è stata approvata e applicata. L'11-12-2026 era aperta, non ancora approvata.
+- `config.ini` reali delle Jetson (`/home/jetson/parco/configuration`), dove aggiungere `format=both`.
+- Altri consumatori Kafka di `opera_data_human_pose_aggregator`, oltre al viewer.

@@ -1,0 +1,66 @@
+"""Replays per-camera legacy recordings (JSON lists of continuousState messages, timestamps in ms) to MQTT at their
+original pace, as the edge nodes would publish them, and records what the aggregator publishes.
+
+    python replay.py --port 18831 --out agg.jsonl --record-topic befine/aggregated \
+        befine/nx4/3d=nx4.json befine/nx5/3d=nx5.json befine/nx6/3d=nx6.json
+"""
+import argparse
+import json
+import time
+
+import paho.mqtt.client as mqtt
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('pairs', nargs='+', help='topic=file.json')
+    ap.add_argument('--host', default='127.0.0.1')
+    ap.add_argument('--port', type=int, default=1883)
+    ap.add_argument('--record-topic', default='befine/aggregated')
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--tail', type=float, default=3.0, help='seconds to keep recording after the last message')
+    ap.add_argument('--speed', type=float, default=1.0)
+    args = ap.parse_args()
+
+    msgs = []
+    for pair in args.pairs:
+        topic, path = pair.split('=', 1)
+        for m in json.load(open(path)):
+            msgs.append((float(m['timestamp']), topic, m))
+    msgs.sort(key=lambda x: x[0])
+
+    out = open(args.out, 'w')
+    received = [0]
+
+    def on_message(client, userdata, msg):
+        out.write(json.dumps({'rx_ms': time.time() * 1000, 'msg': json.loads(msg.payload)}) + '\n')
+        received[0] += 1
+
+    rec = mqtt.Client(client_id='replay-recorder')
+    rec.on_message = on_message
+    rec.connect(args.host, args.port)
+    rec.subscribe(args.record_topic, 0)
+    rec.loop_start()
+    pub = mqtt.Client(client_id='replay-publisher')
+    pub.connect(args.host, args.port)
+    pub.loop_start()
+    time.sleep(1.0)
+
+    t0_data, t0_wall = msgs[0][0], time.time()
+    for ts, topic, m in msgs:
+        delay = (ts - t0_data) / 1000.0 / args.speed - (time.time() - t0_wall)
+        if delay > 0:
+            time.sleep(delay)
+        m = dict(m)
+        m.setdefault('timestamp_pub', m['timestamp'])
+        pub.publish(topic, json.dumps(m), qos=0)
+    time.sleep(args.tail)
+    pub.loop_stop()
+    rec.loop_stop()
+    out.close()
+    print('published %d messages over %.1f s, recorded %d aggregator messages -> %s'
+          % (len(msgs), (msgs[-1][0] - t0_data) / 1000.0, received[0], args.out))
+
+
+if __name__ == '__main__':
+    main()
