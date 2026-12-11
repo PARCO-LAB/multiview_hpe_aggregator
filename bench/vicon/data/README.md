@@ -1,5 +1,8 @@
 # Recordings of the new edge node (BeFine validation, take `s0_lift`)
 
+The recordings are not in git (do not commit or push them): on parco06 they are in this folder, elsewhere
+regenerate them with the command below.
+
 One inference run per camera (`mqtt_maeve_cpp/tool/record.py`, preset `lightweight`, 2026-12-11), world frame of the
 Vicon set (metres, Z up), timestamps in ms from the recording (the three cameras are synchronised). Files of the same
 camera come from the same run: the points in `_new.json` are the keypoints in `_smplx.json`.

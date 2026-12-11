@@ -1,5 +1,8 @@
 # CMU Panoptic bench: `170407_haggling_a1`, HD frames 3400-5200 (60 s), Kinects 6-10
 
+The data files are not in git (do not commit or push them): on parco06 they are in this folder, elsewhere
+regenerate them with the commands below.
+
 Multi-person bench: 3 people, then 2 of them leave, then 3 new people enter (ground truth ids 0-2 then 3-5). Source
 on the NAS: `~/nas/dataset/panoptic-toolbox/170407_haggling_a1` (Kinect v2 colour 1920x1080 + depth, 30 Hz).
 

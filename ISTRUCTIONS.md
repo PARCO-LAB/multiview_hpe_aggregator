@@ -166,7 +166,7 @@ Il `.venv` è già creato e funziona. Con versioni diverse (es. nimblephysics re
 - `images/nx{4,5,6}/`: frame estratti di `s0_lift` (`index.csv` con timestamp epoch ns, `color/`, `depth_u16/`, `intrinsics.csv`), HD2K 2208×1242.
 - Il mondo Vicon ha Z verso l'alto. Le tre camere hanno timestamp sincronizzati.
 
-**Registrazioni del nuovo nodo** su `s0_lift` (mondo Vicon) già pronte in `bench/vicon/data/`, per ogni camera tutti e tre i flussi di `format=both`, dalla stessa esecuzione:
+**Registrazioni del nuovo nodo** su `s0_lift` (mondo Vicon) in `bench/vicon/data/`, per ogni camera tutti e tre i flussi di `format=both`, dalla stessa esecuzione. **I dati dei banchi non sono in git e non vanno pushati** (decisione dell'utente, 11-12-2026): `.gitignore` li esclude, in git c'è solo il `README.md` di ogni `data/`. Su parco06 sono già nella cartella locale di questo repo; altrove si rigenerano con i comandi del README (servono NAS e GPU).
 - `nxN_s0_lift_new.json`: formato vecchio (`continuousState`), il topic `.../3d`;
 - `nxN_s0_lift_smplx.json`: messaggi `.../3d/smplx` (parametri SMPL-X, 55 giunti, 26 keypoint Halpe con confidenza);
 - `nxN_meta.json`: messaggio `.../3d/meta` (nomi di giunti e keypoint, estrinseci, K).
@@ -249,7 +249,7 @@ Il Vicon ha una persona sola. Per il tracking e le associazioni fra camere c'è 
 
 - **Adattatore:** `mqtt_maeve_cpp/tool/panoptic.py` (classe `PanopticKinectSource`, usata da `record.py --panoptic-kinect N --hd-range A B`). Produce colore, profondità registrata sul colore e K, come una camera vera. La registrazione è volutamente semplice: l'input non è perfetto, ma è lo stesso per ogni aggregatore.
 - **Mondo:** metri, Z verso l'alto, pavimento a z = 0, come Vicon e ICE. Orologio: `univ_time` Panoptic in ms (non epoch).
-- **Dati in `bench/panoptic/data/`** (gzip): GT, nuovo nodo (vecchio formato + `smplx` + `meta`) e vecchio nodo (uscite trt_pose del 2024 in `panoptic-toolbox/trtpose3D/`, convertite).
+- **Dati in `bench/panoptic/data/`** (gzip, solo in locale come quelli Vicon): GT, nuovo nodo (vecchio formato + `smplx` + `meta`) e vecchio nodo (uscite trt_pose del 2024 in `panoptic-toolbox/trtpose3D/`, convertite).
 - **Valutazione:** `mqtt_maeve_cpp/tool/eval_multi.py`. Per ogni frame della GT prende il messaggio più vicino nel tempo (dopo un offset globale cercato in ±300 ms, entro `--max-dt` 100 ms) e abbina le persone con l'algoritmo ungherese (distanza media ≤ 0,5 m). Stampa DetRe/DetPr, cambi di ID, MOTA, e sulle persone abbinate errore mediano, MPJPE, PCK@10/20.
 
 ```bash
@@ -329,6 +329,7 @@ Partire dal percorso live funzionante (`346fd94` + `ENABLE_PATCH_FOR_ICE` come o
 ---
 
 ## 9. Regole
+- Non committare né pushare i dati dei banchi (`bench/*/data/`, esclusi dal `.gitignore`).
 - Mai scrivere password o token in file, commit, memorie o messaggi. `ice-configuration` contiene credenziali in chiaro: non citarle.
 - Il modello SMPL-X è sotto licenza (solo ricerca): può stare in immagini su registry privati dell'università, non va pubblicato.
 - Cambi alla produzione (manifest, tag, config delle Jetson) solo con l'ok esplicito dell'utente.
