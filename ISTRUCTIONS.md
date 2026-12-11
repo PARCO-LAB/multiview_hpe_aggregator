@@ -14,6 +14,7 @@ Scritto l'11-12-2026, alla fine della sessione che ha messo in produzione il nuo
 | Mirror GitLab dell'aggregatore | `gitlab.com/ice_laboratory/ice-equipment/opera4.0/befine/multiview_hpe_aggregator` | **Vecchio**: fermo al 19-05-2023 (`117e047`). Non è la fonte di verità. |
 | **COMETH** (dipendenza) | `./COMETH` (clone di `git@github.com:PARCO-LAB/COMETH.git`, ignorato da git) | Va tenuto **a una revisione compatibile** (sezione 5). |
 | **Nodo edge v2 (Python)** | `/home/emartini/mqtt_maeve_cpp`, branch `bevibe-edge-node` | Remoti: `origin` = GitHub `PARCO-LAB/mqtt_maeve_cpp` (ssh), `ice` = mirror GitLab `ice_laboratory/ice-equipment/opera4.0/befine/mqtt_maeve_cpp`. Il tag git `v6` = codice dell'immagine `befine-edge:v6`. Ha un suo `CLAUDE.md`: leggilo. |
+| **Viewer** `befine-viewer` | `/home/emartini/befine-viewer`, branch `bevibe-viewer` | GitHub `PARCO-LAB/befine-viewer` (+ mirror GitLab identico). Pagina web 3D che mostra le camere (dal republisher) e l'uscita Kafka di questo aggregatore. Contesto nel suo `ISTRUCTIONS.md`. |
 | Manifest Kubernetes di produzione | GitLab `ice_laboratory/ice-software/data-collection-architecture/ice-configuration` | `jetson_cluster/01_befine_edge.yml`, `jetson_cluster/02_befine_republisher.yml`, `80_befine_aggregator.yml`. `master` è protetto (serve un Maintainer): si lavora con merge request. **Il repo contiene credenziali in chiaro: non copiarle mai altrove.** |
 | Registry immagini di produzione | `registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/` | `befine-edge` (v1…v6, `republisher-25d`), `befine-aggregator` (v1…v7, `befine-republisher-25d`), `befine-viewer`. |
 | Docker Hub del laboratorio | `parcolab/images` (privato) | Nuovo nodo = `maeve-mqtt-befine2.0`, vecchio = `maeve-mqtt-befine1.0`. Password: chiederla all'utente con l'inserimento sicuro, mai salvarla. |
@@ -50,7 +51,7 @@ ZED  ──►  nodo edge (Jetson)  ──MQTT──►  [republisher 2.5D]  ─
   - **MQTT `befine/#`** (`MQTT_TOPICS`, `convert: false`): ogni messaggio dei nodi e del republisher, inoltrato così com'è;
   - **Kafka `opera_data_human_pose_aggregator`**: l'uscita dell'aggregatore, convertita da `con` a `continuousState` (`format_conversion`).
 
-  Quindi l'uscita Kafka dell'aggregatore **deve restare nel formato attuale** (`con` a 18 punti) per il viewer.
+  Quindi l'uscita Kafka dell'aggregatore **deve restare nel formato attuale** (`con` a 18 punti) per il viewer. Il viewer disegna per ogni camera la coda `befine/jetsonzedXX` (uscita del republisher), quindi il republisher serve ancora al viewer anche se l'aggregatore non lo usa. I topic SMPL-X dei nodi vengono ignorati dall'app web. Dettagli in `/home/emartini/befine-viewer/ISTRUCTIONS.md`.
 
 ---
 
