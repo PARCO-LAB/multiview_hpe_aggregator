@@ -18,6 +18,7 @@
 #        the aggregator reads <topic>/3d (raw edge output) and the 2.5D republisher is bypassed. RAW3D=0 (default)
 #        reads <topic>, i.e. the republisher output.
 #      CONVERT=true|false 2.5D conversion in the republisher (default true), only matters with RAW3D=0.
+#      AGGREGATOR=bevibe runs the new aggregator (bevibe_aggregator.py, AGG_ARGS e.g. "--set fusion.method=median");
 #      AGGREGATOR=cometh|standard (default: the revision's own default, cometh since 2024 as in production; the 2023
 #        code, REV=117e047, has no --aggregator flag and no ENABLE_PATCH_FOR_ICE: run it with RAW3D=0 and
 #        CONVERT=false to skip the 2.5D), AGG_ARGS=extra multip_aggregator args.
@@ -94,8 +95,14 @@ if [ -z "${IMAGE:-}" ]; then
     if [ -f "$AGG/util/GlobalOption.py" ]; then
         sed -i -e 's/^ARROW_UP = .*/ARROW_UP = 1/' -e 's/^HEIGHT_AXIS = .*/HEIGHT_AXIS = 2/' "$AGG/util/GlobalOption.py"
     fi
-    (cd "$AGG" && exec "$PY" multip_aggregator.py --config "$CFG/aggregator.ini" --subscriber mqtt --log ERROR \
-        ${AGGREGATOR:+--aggregator "$AGGREGATOR"} ${AGG_ARGS:-}) > "$OUT/${LABEL}_aggregator.log" 2>&1 &
+    if [ "${AGGREGATOR:-}" = bevibe ]; then
+        # new aggregator (bevibe_agg): reads <topic>/3d (+ /smplx, /meta) itself, RAW3D/CONVERT do not apply
+        (cd "$AGG" && exec "$PY" bevibe_aggregator.py --config "$CFG/aggregator.ini" --log INFO ${AGG_ARGS:-}) \
+            > "$OUT/${LABEL}_aggregator.log" 2>&1 &
+    else
+        (cd "$AGG" && exec "$PY" multip_aggregator.py --config "$CFG/aggregator.ini" --subscriber mqtt --log ERROR \
+            ${AGGREGATOR:+--aggregator "$AGGREGATOR"} ${AGG_ARGS:-}) > "$OUT/${LABEL}_aggregator.log" 2>&1 &
+    fi
     PIDS+=($!)
 else
     docker run -d --rm --name bench-agg --network host -v "$CFG/aggregator.ini:/mnt/nas/config.ini:ro" "$IMAGE" \

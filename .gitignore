@@ -160,3 +160,7 @@ bench/out/
 # bench recordings stay local (not pushed): regenerate them, see bench/*/data/README.md
 bench/*/data/*
 !bench/*/data/README.md
+
+# SMPL-X model files (licensed, research only)
+*.npz
+*.pkl

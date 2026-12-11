@@ -358,6 +358,62 @@ Direzioni naturali:
 
 Partire dal percorso live funzionante (`346fd94` + `ENABLE_PATCH_FOR_ICE` come opzione), sistemare i problemi della sezione 4 e usare entrambi i banchi per ogni modifica. Finora il riferimento da battere è l'aggregatore 2023 senza 2.5D: 5,8 cm sul Vicon, 3,7 cm con 7 cambi di ID su Panoptic. COMETH v6 su Panoptic non regge il tempo reale (sezione 6.4).
 
+### 8.1 Stato (11-12-2026): nuovo aggregatore `bevibe_agg/`
+
+Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). Non tocca il codice vecchio.
+
+- **`bevibe_aggregator.py`** è l'entry point live. Legge la stessa INI di `multip_aggregator.py`, quindi la ConfigMap di produzione va bene così com'è. Pubblica MQTT o Kafka nel formato `con` di sempre (`body_id` intero, NaN per i giunti mancanti). Le opzioni nuove stanno in una sezione facoltativa `[BEVIBE]`:
+  - `input-suffix`, default `/3d`: sostituisce `ENABLE_PATCH_FOR_ICE`;
+  - `source`: `auto` | `legacy` | `smplx`;
+  - `min-conf`;
+  - qualsiasi parametro `assoc.*`, `fusion.*`, `track.*`, sovrascrivibile anche con `--set chiave=valore`.
+- **Pipeline** (docstring di `bevibe_agg/aggregator.py`), tutta sul tempo dei messaggi, quindi live e offline danno lo stesso risultato:
+  1. prende l'ultimo frame di ogni camera;
+  2. associa ogni camera alle tracce con l'ungherese, gestendo anche le viste specchiate sinistra/destra;
+  3. raggruppa fra camere i rilevamenti non associati e ne fa tracce nuove;
+  4. fonde le viste e aggiorna il filtro;
+  5. unisce i duplicati.
+- **Fusione** (`fusion.py`): `median`, `mean`, `wmean`, `robust` (Huber + scarto), `ray`.
+  - `ray` (default) è il modello di rumore RGB-D: errore piccolo in direzione, grande in profondità lungo il raggio della camera, pesato per confidenza.
+  - Ha bisogno delle posizioni delle camere, che prende dagli estrinseci di `<topic>/meta`. Senza `meta` passa a `robust`.
+- **Filtri** (`tracker.py`): `none` (default), `ema`, `kalman`.
+- **Banchi:**
+  - `AGGREGATOR=bevibe bench/run.sh ...` lo fa girare live. I flussi `smplx`/`meta` vanno passati come coppie in più (sezione 6.1).
+  - `bench/sweep.py` confronta molte configurazioni offline e in parallelo (~1 min per 20 configurazioni su tutti e due i banchi): `.venv/bin/python bench/sweep.py 'nome:fusion.method=median,track.filter=ema' ...` oppure `--grid methods`.
+- **Costo:** ~4,5 ms per passo con 5 camere e 3 persone, cioè circa il 20% di una CPU a 30 Hz.
+- **Uscita SMPL-X** (facoltativa, spenta di default; `bevibe_agg/smplx_fit.py`):
+  - Si attiva con `smplx-model = <path>/SMPLX_NEUTRAL.npz` in `[BEVIBE]` (o `--set smplx-model=...`; offline `--smplx-model`). Il modello è sul NAS in `HUMAN_MODEL/SMPL_MODELS/`: va montato, non copiato nel repo né in immagini pubbliche.
+  - Per ogni traccia gira lo **stesso solver del nodo edge**: IK in forma chiusa e corporatura (10 betas) dalle mediane delle lunghezze delle ossa. `bevibe_agg/smplx/` è una copia di `mqtt_maeve_cpp/bevibe_edge/smplx_ik.py` e `skeleton.py` (commit 1a7d3db), da tenere allineata. L'ingresso sono i 18 giunti fusi più 8 keypoint Halpe fusi apposta (occhi, alluci, mignoli, talloni), che orientano testa e piedi. Col solo formato vecchio mancano, e testa e piedi restano in posa di riposo.
+  - Dove esce:
+    - default: un campo `smplx` accanto a `keypoints`/`body_id` in ogni persona di `con`. Il bridge del viewer legge solo `keypoints` e `body_id`, quindi non se ne accorge;
+    - con `smplx-topic = <topic>`: su un topic separato, come messaggio frame del formato v1 del nodo edge (`node: "aggregator"`, `people[].id` = `body_id`), e `con` resta identico a prima.
+  - Campi per persona, come il formato v1 del nodo edge, mondo Z-up: `pelvis`, `global_orient`, `body_pose` (21×3), mani/mascella/espressione a zero, `betas` (16), `joints` (55 giunti in FK, `smplx-joints` = 0/22/55).
+  - Precisione sul Vicon: i giunti SMPL-X (FK) fanno 6,7 cm di mediano contro i 5,0 cm dei keypoint fusi, e stanno a 2–5 cm dai keypoint. È il prezzo di ossa rigide e corporatura stimata. Per la posizione dei giunti i `keypoints` restano più precisi; SMPL-X serve per rotazioni e forma del corpo.
+  - Costo: ~3 ms per persona per passo. Con 3 persone a 30 Hz l'aggregatore passa da ~20% a ~45% di una CPU. Live e offline danno sempre lo stesso output.
+
+**Risultati** (live, due giri identici; offline uguale):
+
+| Catena | Vicon mediano / PCK@10 | Panoptic DetRe / cambi ID / MOTA / mediano / PCK@10 |
+|---|---|---|
+| **nuovo, `format=both` (keypoint + confidenza + `meta`), `ray`** | **5,0 cm / 85%** | **98% / 0 / 98% / 3,6 cm / 95%** |
+| nuovo, solo formato vecchio + `meta` (offline) | 5,2 cm / 82% | 98% / 0 / 98% / 3,7 cm / 95% |
+| nuovo, solo formato vecchio senza `meta` (= `robust`) | 5,9 cm / 79% | 98% / 0 / 97% / 3,5 cm / 91% |
+| aggregatore 2023 senza 2.5D | 5,9 cm / 79% | 96% / 7 / 91% / 3,7 cm / 91% |
+| produzione v6 (COMETH) | 10,8 cm / 45% | 37% / 107 / 34% / 17,3 cm / 32% |
+
+**Cosa si è visto:**
+- Il guadagno viene soprattutto dalla geometria delle camere (modello `ray`): con le sole posizioni delle camere anche il formato vecchio arriva a 5,2 cm. La confidenza dei keypoint aggiunge poco.
+- Le differenze fra i parametri di `ray` sono di ±0,2 cm, cioè rumore.
+- `mean`/`wmean` senza scarto degli outlier vanno male (8 cm).
+- I filtri temporali non aiutano: `kalman` peggiora il Vicon di 1–2 cm, `ema` è neutro. Il banco Vicon a 15 Hz con passo di 33 ms riusa ogni frame due volte.
+- Su Panoptic il tracking è già al massimo con tutte le configurazioni (0 cambi di ID), quindi questo banco non distingue i metodi di fusione. Servirebbero take più difficili.
+
+**Prossimi passi possibili:**
+- dare le posizioni delle camere da config, così `ray` funziona anche in `format=legacy`;
+- SMPL-X: un filtro sulle rotazioni (il nodo edge usa One Euro) e un fit più accurato (ottimizzazione invece della forma chiusa) se 6,7 cm non bastano;
+- take multi-persona più difficili;
+- un'immagine Docker leggera (`requirements` minimi) per la produzione.
+
 ---
 
 ## 9. Regole

@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+**Read `ISTRUCTIONS.md` first** (Italian). It is the authoritative, detailed context: the production system, related repos, data locations, how to publish/deploy, the current goal, and the rules. This file is a short summary of it plus code orientation. Update `ISTRUCTIONS.md` when you learn something that changes it.
+
+## What this is
+
+Multi-view 3D human pose aggregator for the ICE lab (OPERA/BeFine project). Edge nodes (Jetson + ZED) publish per-camera 3D skeletons over MQTT. This service fuses them into one set of world-frame skeletons and publishes them on Kafka (`opera_data_human_pose_aggregator`), which `befine-viewer` and the OPERA consumers read.
+
+Current work happens on branch `bevibe-aggregator`: a new aggregator that also uses the SMPL-X / Halpe26 keypoint topics from the new edge node (`ISTRUCTIONS.md` §3, §8). It is started from scratch and several fusion methods are compared on the Vicon and Panoptic benches. **The Kafka output format must stay unchanged**: `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`, with the 18-joint order of `util/constant.py: Joints`.
+
+## Environment
+
+- Python 3.10 in the existing `.venv`. Always use `.venv/bin/python`. Versions are pinned for COMETH (torch 1.13.1 CPU, nimblephysics 0.10.36, cvxpy 1.2.1, numpy 1.21.6, scipy 1.10.1, paho-mqtt 1.6.1). Other versions crash `DynamicSkeleton()` or break cvxpy. Use the `uv` recipe in `ISTRUCTIONS.md` §5 if the venv has to be rebuilt. `requirements.txt` is unpinned and is only used by the Dockerfiles.
+- `./COMETH` is a separate git clone that git ignores (`PARCO-LAB/COMETH`). It must stay at revision `a5593b0` (or `a30895c` to match production). Newer COMETH revisions do not work with this repo.
+
+## Commands
+
+There is no unit test suite or linter. `test_filter.py` and `test_butter.py` are scratch scripts. Validation is done with two **benches** that replay edge-node recordings over MQTT in real time through `bench/run.sh <bench> <label> <cam files...> [topic=file ...]` (needs Docker; full commands in `ISTRUCTIONS.md` §6.1 and §6.4):
+
+- `vicon`: one person, Vicon ground truth (`s0_lift`, cameras nx4–nx6). It measures precision. Score it with `../mqtt_maeve_cpp/tool/eval_aggregator.py`.
+- `panoptic`: CMU Panoptic `170407_haggling_a1`, up to 3 people, Kinects 6–10. It measures association and tracking. Score it with `../mqtt_maeve_cpp/tool/eval_multi.py`, which reports DetRe/DetPr, ID switches, MOTA and the error.
+
+```bash
+D=bench/panoptic/data; NEW=""; for n in 6 7 8 9 10; do NEW="$NEW $D/k${n}_new.json.gz"; done
+bench/run.sh panoptic wip-new $NEW                       # working tree (uncommitted changes included)
+REV=346fd94 RAW3D=1 bench/run.sh panoptic prod-new $NEW  # production-equivalent chain
+# env: RAW3D, CONVERT, AGGREGATOR=cometh|standard, AGG_ARGS, IMAGE, REV (see header of bench/run.sh)
+.venv/bin/python ../mqtt_maeve_cpp/tool/eval_multi.py --gt $D/gt.json.gz --aggregated wip-new=bench/out/panoptic/wip-new_agg.jsonl
+```
+
+- **Recordings:** each camera has old-format recordings (`*_new.json[.gz]`, topic `befine/<cam>/3d`), plus `*_smplx.json[.gz]` and `*_meta.json` for the `format=both` streams. The SMPL-X streams are passed as extra `befine/<cam>/3d/smplx=<file>` pairs. Recordings live in `bench/*/data/`; they are git-ignored and must never be committed or pushed.
+- **Output:** results go to `bench/out/<bench>/`.
+- **Variance:** a run takes 30 s (Vicon) or 60 s (Panoptic) and varies by about 1 cm between runs, so compare several runs.
+- **Reference numbers:** `ISTRUCTIONS.md` §6.2 and §6.4. The baseline to beat is the 2023 aggregator without 2.5D (`REV=117e047 CONVERT=false`): 5.8 cm on Vicon, and 3.7 cm with 7 ID switches on Panoptic.
+
+Run live:
+```bash
+.venv/bin/python multip_aggregator.py --config defconfig.ini --subscriber mqtt --publisher kafka|mqtt \
+    --aggregator cometh|standard [--enable-filter] --log INFO
+```
+
+Offline from JSON files (Panoptic experiments): `sync_aggregator.py --sources <f1.json ...> --topics <t1 ...> --output out.json`. The other `sync_*_aggregator.py` scripts take the same arguments.
+
+Docker images: `Dockerfile.ice.x86` is used for production (x86, on the ICE Kubernetes cluster), and `Dockerfile.x86` / `Dockerfile.arm` are the other builds. Registries and pushing are covered in `ISTRUCTIONS.md` §7.
+
+## Architecture
+
+The flow is: subscriber → aggregator loop → publisher. `multip_aggregator.py` wires the three together from an INI config (`[SUBSCRIBE-COMMUNICATION]` with `topic` as a JSON list, `[PUBLISH-COMMUNICATION]`, `[GENERAL] step-init/window`). CLI flags override the communicator types.
+
+- **Communicators** (`communication/`) share an informal interface, with no base class: `start()`, `event`, `get_skeletons_interval*()`, `get_first_timestamps()`, `publish()`, `set_config_options()`, `last_msg_timestamp`. The subscriber keeps one queue per topic of incoming `continuousState` messages. `MqttCommunication` and `KafkaCommunication` are the live ones. `BasicJsonCommunication` replays files offline for the `sync_*` scripts.
+- **Aggregators** take the subscriber and publisher and run `loop()`:
+  - `core.py: Aggregator` (`--aggregator standard`) takes the latest skeleton per queue, filters it by `VALID_BOXES`, then runs spatial fusion (`fusion/spatial_fusion.py`, distance clustering + median) and temporal fusion (`fusion/temporal_fusion.py`, tracking + EMA/filters).
+  - `physics_aggregator.py: DynamicAggregator` (COMETH, the default and production choice) does per-camera Hungarian association to `DynamicSkeleton` models, removes outliers and below-floor points, then runs convex IK on a biomechanical model (`COMETH/BODY12.xml`, `bsm.osim`) using 12 of the 18 joints. It does not output the neck.
+- `filter/` holds the FLK, Butterworth, Savitzky-Golay and tracker filters (`--enable-filter`). `skeleton/skeleton.py` is the 18-joint `Skeleton`. `util/constant.py` holds the message keys, `Joints` and the per-topic `VALID_BOXES`. `util/GlobalOption.py` holds every threshold and the axis convention.
+- **New aggregator, `bevibe_agg/` + `bevibe_aggregator.py`** (`ISTRUCTIONS.md` §8.1). It is independent of the old code and needs only numpy and scipy. It reads the same INI, plus an optional `[BEVIBE]` section: `input-suffix` (replaces `ENABLE_PATCH_FOR_ICE`), `source`, `min-conf`, and `assoc.*`/`fusion.*`/`track.*` parameters, which `--set` can override. It runs on message timestamps, so offline (`python -m bevibe_agg.offline`) and live runs give identical output.
+  - Flow: `inputs.py` decodes the old-format, `smplx` and `meta` topics into per-camera frames. `aggregator.py` runs association, track creation and merging. `fusion.py` holds the multi-view fusion methods; the default `ray` uses the camera positions from `meta`. `tracker.py` holds the per-joint filters.
+  - Optional SMPL-X output (`smplx-model` in `[BEVIBE]`, off by default): `smplx_fit.py` runs the edge node's closed-form IK (`bevibe_agg/smplx/`, a copy of `mqtt_maeve_cpp/bevibe_edge/smplx_ik.py` to keep in sync) on each track and adds a `smplx` field per person in `con`, or publishes it on `smplx-topic`. `SMPLX_NEUTRAL.npz` is licensed: load it from the NAS (`HUMAN_MODEL/SMPL_MODELS/`), never commit it.
+  - Run it live with `AGGREGATOR=bevibe bench/run.sh ...`. Compare configurations offline with `.venv/bin/python bench/sweep.py 'label:fusion.method=median,...'` or `--grid methods`.
+- `tool/from_3d_to_25d.py` is the 2.5D republisher. Production runs the 2023 version of it from commit `117e047`, because the master copy no longer imports.
+
+## Known pitfalls (verified 2026-12-11, details in `ISTRUCTIONS.md` §4)
+
+- On `master`/HEAD the live MQTT path is broken. `core.py` and `physics_aggregator.py` call `get_skeletons_interval_timestamp`, which only `BasicJsonCommunication` implements. The last commit that works live is `346fd94` (production v6).
+- `util/GlobalOption.py` is set for Panoptic (`HEIGHT_AXIS = 1`, `ARROW_UP = -1`). The ICE, BeFine and Vicon worlds are **Z-up** (`HEIGHT_AXIS = 2`, `ARROW_UP = 1`). The wrong values make COMETH's floor filter drop points.
+- `ENABLE_PATCH_FOR_ICE` in `communication/mqtt_communication.py` is `False` in the code but was `True` in the production image: it subscribes to `<topic>/3d`, which bypasses the 2.5D republisher. It should become a config option.
+- `VALID_BOXES` and `KNOWN_CAMERA_POSITIONS` are hard-coded for `befine/jetsonzed0X` topics. Other topic names (e.g. the bench's `befine/nx4`) skip the box check.
+- The publisher password is read with `[1:-1]` (it strips quotes), so it must be quoted in the INI.
+
+## Rules
+
+- Never write passwords or tokens into files, commits, memories or messages. `ice-configuration` holds plaintext credentials: never quote them.
+- Production changes (manifests, image tags, Jetson configs) and system changes on parco06 or the Jetsons need the user's explicit OK first.
+- The SMPL-X model is licensed for research only. Never publish it outside the university's private registries.
+- Several people work on `master`, so use branches and PRs.
