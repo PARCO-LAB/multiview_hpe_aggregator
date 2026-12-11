@@ -4,12 +4,14 @@ records what the aggregator publishes.
 Each argument is topic=file. A file holding a JSON list (old-format continuousState messages, or format v1 frame
 messages of <topic>/smplx; timestamps in ms) is streamed, all files merged by timestamp. A file holding one JSON
 object (the <topic>/meta message) is published once, retained, before the stream, as the edge node does at start-up.
+Files may be gzipped (.gz).
 
     python replay.py --port 18831 --out agg.jsonl --record-topic befine/aggregated \
-        befine/nx4/3d=data/nx4_s0_lift_new.json befine/nx4/3d/smplx=data/nx4_s0_lift_smplx.json \
-        befine/nx4/3d/meta=data/nx4_meta.json ...
+        befine/nx4/3d=bench/vicon/data/nx4_s0_lift_new.json befine/nx4/3d/smplx=bench/vicon/data/nx4_s0_lift_smplx.json \
+        befine/nx4/3d/meta=bench/vicon/data/nx4_meta.json ...
 """
 import argparse
+import gzip
 import json
 import time
 
@@ -30,7 +32,7 @@ def main():
     msgs, retained = [], []
     for pair in args.pairs:
         topic, path = pair.split('=', 1)
-        data = json.load(open(path))
+        data = json.load(gzip.open(path, 'rt') if path.endswith('.gz') else open(path))
         if isinstance(data, dict):
             retained.append((topic, data))
             continue

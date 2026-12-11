@@ -119,7 +119,7 @@ Sulla precisione: i keypoint misurati del nuovo nodo hanno ~7 cm di errore media
 - `fusion/`, `filter/` (FLK, Butterworth, Savitzky-Golay, tracker), `skeleton/skeleton.py` (classe `Skeleton` sui 18 punti), `util/constant.py` (`KEY_*`, `Joints`, `VALID_BOXES` del laboratorio ICE per topic), `util/GlobalOption.py` (tutte le soglie e le convenzioni d'asse).
 - `sync_*_aggregator.py`, `OpenPTrack.py`, `run_*panoptic*`, `run_tests.bash`, `merge_json.py`, `to_viewer.py`: esperimenti offline del 2024-25 (dataset Panoptic, confronto con OpenPTrack / Carraro 2018).
 - `tool/from_3d_to_25d.py`: il republisher 2.5D. `tool/json_publisher*.py`: replay di vecchie registrazioni in un formato diverso (chiavi `people`, `i`, timestamp in ns); **non** legge i `lam_*.json`.
-- `bench/vicon/`: banco di prova Vicon (sezione 6). `deploy/chunked_push.py`: caricamento di immagini sul registry GitLab (sezione 7).
+- `bench/`: banchi di prova (sezione 6): `run.sh`, `replay.py`, `mosquitto.conf` comuni; `vicon/` (una persona, Vicon) e `panoptic/` (più persone, CMU Panoptic), ognuno con `cfg/` e `data/`; uscite in `bench/out/<banco>/` (ignorata da git). `deploy/chunked_push.py`: caricamento di immagini sul registry GitLab (sezione 7).
 
 ### Problemi noti (verificati l'11-12-2026)
 1. **Su `master` il percorso live MQTT è rotto.** Dal commit `52078b8` (31-07-2024) `core.py` e `physics_aggregator.py` chiamano `subscriber.get_skeletons_interval_timestamp(...)`, che esiste solo in `BasicJsonCommunication`. `MqttCommunication` non ce l'ha, quindi con `--subscriber mqtt` il loop logga errori e non pubblica nulla. L'ultimo commit che funziona in live è `346fd94` (= produzione).
@@ -154,7 +154,7 @@ Il `.venv` è già creato e funziona. Con versioni diverse (es. nimblephysics re
 
 ---
 
-## 6. Test: banco Vicon (`bench/vicon/`)
+## 6. Test: banchi Vicon (`bench/vicon/`) e Panoptic (`bench/panoptic/`, sezione 6.4)
 
 **Dati** (NAS): `~/nas/BEFINE/validation_04_02_2022/`
 - `json_vicon/s{0,1,2}/<take>.json`: ground truth Vicon a 100 Hz, formato `con` con gli stessi 18 indici.
@@ -173,38 +173,38 @@ Il `.venv` è già creato e funziona. Con versioni diverse (es. nimblephysics re
 
 Formati e comando per rigenerarle: `bench/vicon/data/README.md` e sezione 6.3.
 
-**`bench/vicon/cfg/`**: `E_nxN.txt`/`K_nxN.txt` (estrinseci e K puliti; `genfromtxt` non digerisce le virgole finali dei file originali), config dei tre republisher, config dell'aggregatore (topic `befine/nx4..6`, publish MQTT su `befine/aggregated`) e mosquitto (porta 18831).
+**`bench/vicon/cfg/`**: `cameras` (nomi delle camere, nell'ordine dei file passati a `run.sh`), `E_nxN.txt`/`K_nxN.txt` per il republisher (estrinseci e K puliti; `genfromtxt` non digerisce le virgole finali dei file originali), config dell'aggregatore (topic `befine/nx4..6`, publish MQTT su `befine/aggregated`). Le config dei republisher le genera `run.sh`; mosquitto (porta 18831) è in `bench/mosquitto.conf`.
 
 ### 6.1 Eseguire
 
 ```bash
 cd /home/emartini/multiview_hpe_aggregator
-B=bench/vicon; V=~/nas/BEFINE/validation_04_02_2022
+B=bench/vicon; R=bench/run.sh; V=~/nas/BEFINE/validation_04_02_2022
 NEW="$B/data/nx4_s0_lift_new.json $B/data/nx5_s0_lift_new.json $B/data/nx6_s0_lift_new.json"
 OLD="$V/nx4/lam_s0_lift_zed.json $V/nx5/lam_s0_lift_zed.json $V/nx6/lam_s0_lift_zed.json"
 
-REV=346fd94 RAW3D=1 $B/run.sh prod-new $NEW     # come in produzione (v6): legge .../3d, niente 2.5D
-REV=346fd94 RAW3D=1 $B/run.sh prod-old $OLD
-REV=117e047 CONVERT=false $B/run.sh agg23-new $NEW   # aggregatore 2023 senza 2.5D (il codice 2023 non ha RAW3D)
-$B/run.sh wip-new $NEW                           # working tree di questo repo
+REV=346fd94 RAW3D=1 $R vicon prod-new $NEW     # come in produzione (v6): legge .../3d, niente 2.5D
+REV=346fd94 RAW3D=1 $R vicon prod-old $OLD
+REV=117e047 CONVERT=false $R vicon agg23-new $NEW   # aggregatore 2023 senza 2.5D (il codice 2023 non ha RAW3D)
+$R vicon wip-new $NEW                           # working tree di questo repo
 
 # con i flussi SMPL-X (format=both): coppie topic=file in più dopo i tre file
 EXTRA=""; for n in 4 5 6; do EXTRA="$EXTRA befine/nx$n/3d/smplx=$B/data/nx${n}_s0_lift_smplx.json befine/nx$n/3d/meta=$B/data/nx${n}_meta.json"; done
-$B/run.sh wip-smplx $NEW $EXTRA
+$R vicon wip-smplx $NEW $EXTRA
 # opzioni: RAW3D=0 + CONVERT=true|false (passa dal republisher, con o senza 2.5D), AGGREGATOR=standard|cometh,
 #          AGG_ARGS="--enable-filter", IMAGE=<immagine docker> per far girare un'immagine pubblicata
 
 .venv/bin/python ../mqtt_maeve_cpp/tool/eval_aggregator.py \
     --vicon $V/json_vicon/s0/lift.json \
-    --aggregated prod-new=$B/out/prod-new_agg.jsonl prod-old=$B/out/prod-old_agg.jsonl \
+    --aggregated prod-new=bench/out/vicon/prod-new_agg.jsonl prod-old=bench/out/vicon/prod-old_agg.jsonl \
     --single new-nx4=$B/data/nx4_s0_lift_new.json old-nx4=$V/nx4/lam_s0_lift_zed.json
 ```
 
 `run.sh` fa questo:
 1. avvia mosquitto in Docker (`eclipse-mosquitto:2`, network host);
-2. avvia tre republisher (codice del 2023) e l'aggregatore, da una copia della revisione scelta, con `COMETH` collegato;
+2. avvia un republisher per camera (codice del 2023) e l'aggregatore, da una copia della revisione scelta, con `COMETH` collegato. Se la revisione ha `util/GlobalOption.py` con `HEIGHT_AXIS`/`ARROW_UP` (solo `master`), la copia viene messa a Z verso l'alto: entrambi i banchi usano un mondo in metri, Z verso l'alto, pavimento a z = 0;
 3. ripubblica le registrazioni al ritmo originale (`replay.py`, ~30 s). I file con un solo oggetto JSON (`meta`) vengono pubblicati una volta, retained, prima del flusso, come fa il nodo all'avvio;
-4. registra `befine/aggregated` in `out/<label>_agg.jsonl`; log in `out/`.
+4. registra `befine/aggregated` in `bench/out/<banco>/<label>_agg.jsonl`; log nella stessa cartella.
 
 `eval_aggregator.py` sincronizza ogni serie con il Vicon (offset che minimizza la mediana) e stampa errore mediano, MPJPE, PCK@10/20 cm e copertura. Con più persone in un messaggio usa quella con più giunti validi.
 
@@ -241,6 +241,44 @@ python tool/record.py --frames $V/images/nx4 --extrinsics $V/nx4/extrinsics_fina
 - Dal NAS ~3 minuti per camera (frame HD2K PNG); il primo avvio compila i motori TensorRT.
 - TensorRT non è deterministico al bit: una nuova registrazione differisce di qualche cm su alcuni frame.
 - Altri take (multiperson, walk, sit…) esistono solo come SVO: per estrarli serve lo ZED SDK (`pyzed`), che su parco06 non è installato. In alternativa si usa l'immagine x86 del nodo (`mqtt_maeve_cpp/Dockerfile.x86`), che legge SVO direttamente (`-fcamera file.svo`).
+- Se un frame va in errore, `record.py` lo salta e scrive il traceback (come il nodo vero). Una volta (Kinect 8 di Panoptic) l'IK è divergente (valori ~1e37) e il giro successivo no: causa non trovata, segnalala se ricapita.
+
+### 6.4 Banco multi-persona: CMU Panoptic (`bench/panoptic/`)
+
+Il Vicon ha una persona sola. Per il tracking e le associazioni fra camere c'è il banco Panoptic: sequenza `170407_haggling_a1`, frame HD 3400–5200 (60 s), Kinect 6–10. Ci sono 3 persone, poi 2 escono, poi ne entrano 3 nuove. Dettagli, formati e comandi per rigenerare: `bench/panoptic/data/README.md`.
+
+- **Adattatore:** `mqtt_maeve_cpp/tool/panoptic.py` (classe `PanopticKinectSource`, usata da `record.py --panoptic-kinect N --hd-range A B`). Produce colore, profondità registrata sul colore e K, come una camera vera. La registrazione è volutamente semplice: l'input non è perfetto, ma è lo stesso per ogni aggregatore.
+- **Mondo:** metri, Z verso l'alto, pavimento a z = 0, come Vicon e ICE. Orologio: `univ_time` Panoptic in ms (non epoch).
+- **Dati in `bench/panoptic/data/`** (gzip): GT, nuovo nodo (vecchio formato + `smplx` + `meta`) e vecchio nodo (uscite trt_pose del 2024 in `panoptic-toolbox/trtpose3D/`, convertite).
+- **Valutazione:** `mqtt_maeve_cpp/tool/eval_multi.py`. Per ogni frame della GT prende il messaggio più vicino nel tempo (dopo un offset globale cercato in ±300 ms, entro `--max-dt` 100 ms) e abbina le persone con l'algoritmo ungherese (distanza media ≤ 0,5 m). Stampa DetRe/DetPr, cambi di ID, MOTA, e sulle persone abbinate errore mediano, MPJPE, PCK@10/20.
+
+```bash
+cd /home/emartini/multiview_hpe_aggregator
+D=bench/panoptic/data; R=bench/run.sh; O=bench/out/panoptic
+NEW=""; OLD=""; for n in 6 7 8 9 10; do NEW="$NEW $D/k${n}_new.json.gz"; OLD="$OLD $D/k${n}_old.json.gz"; done
+REV=346fd94 RAW3D=1 $R panoptic prod-new $NEW          # produzione v6
+REV=117e047 CONVERT=false $R panoptic agg23-new $NEW   # aggregatore 2023 senza 2.5D
+$R panoptic wip-new $NEW                               # working tree
+# flussi SMPL-X: EXTRA="befine/k6/3d/smplx=$D/k6_smplx.json.gz befine/k6/3d/meta=$D/k6_meta.json ..." dopo i 5 file
+.venv/bin/python ../mqtt_maeve_cpp/tool/eval_multi.py --gt $D/gt.json.gz \
+    --aggregated prod-new=$O/prod-new_agg.jsonl agg23-new=$O/agg23-new_agg.jsonl \
+    --single k6=$D/k6_new.json.gz
+```
+
+**Risultati di riferimento (11-12-2026, un giro):**
+
+| Catena | DetRe | DetPr | Cambi ID | MOTA | Errore mediano | PCK@10 |
+|---|---|---|---|---|---|---|
+| nuovo nodo, Kinect singole 6/7/8/9/10 | 89/78/79/79/79% | 95–100% | – | – | 4,9/6,0/5,1/5,1/6,2 cm | 64–79% |
+| vecchio nodo, Kinect singole | 55–96% | 64–99% | – | – | 10,7–19,8 cm | 22–47% |
+| **aggregatore 2023 (standard), nuovo nodo** | **96%** | **96%** | **7** | **91%** | **3,7 cm** | **91%** |
+| aggregatore 2023, vecchio nodo | 94% | 85% | 29 | 77% | 11,8 cm | 40% |
+| produzione v6 (COMETH), nuovo nodo | 37% | 97% | 107 | 34% | 17,3 cm | 32% |
+| produzione v6, vecchio nodo | 29% | 96% | 85 | 26% | 24,0 cm | 7% |
+
+- **COMETH v6 non regge il tempo reale con 3 persone:** in 60 s pubblica ~280 messaggi (~160 con persone) contro ~700 dell'aggregatore 2023, e logga `'NoneType' object is not iterable` a ogni finestra persa. Con `--max-dt 300` la recall sale all'86%, ma l'errore resta 17,6 cm e i cambi di ID 107: non è solo la frequenza. Il carico dipende dalla CPU: parco06 ha 8 core; la CPU del cluster ICE non è nota.
+- I vecchi risultati offline in `panoptic-toolbox/results/*.csv` (HOTA, 2024-25: COMETH meglio di befine) vengono da script offline (`sync_*_aggregator.py`) e da un'altra metrica. Non sono confrontabili con questo banco, che gira in tempo reale come in produzione.
+- La GT Panoptic è OpenPose triangolato, non marker: l'errore assoluto non è confrontabile col Vicon, i confronti fra metodi sì.
 
 ---
 
@@ -271,7 +309,7 @@ Il deploy si fa cambiando il tag nel manifest di `ice-configuration` con una **m
 
 **Decisioni dell'utente (11-12-2026):**
 - si lavora sul branch `bevibe-aggregator` di questo repo;
-- **si parte da zero** e si provano **più metodi di fusione**, confrontati sul banco Vicon (sezione 6), senza dare per scontata né la fusione semplice né COMETH;
+- **si parte da zero** e si provano **più metodi di fusione** e configurazioni, confrontati sui banchi Vicon (una persona, precisione) e Panoptic (più persone, tracking; sezione 6.4), senza dare per scontata né la fusione semplice né COMETH. Per Panoptic l'utente ha detto che non serve un input perfetto: serve un banco fisso uguale per tutti;
 - l'**uscita Kafka resta nel formato vecchio** (`{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`), perché la leggono il viewer e i consumatori OPERA;
 - i nodi edge possono pubblicare `format=both`: l'aggregatore può leggere sia `continuousState` sia `smplx`/`meta`.
 
@@ -286,7 +324,7 @@ Direzioni naturali:
 2. Fusione dei parametri SMPL-X: forma (`betas`) consistente per persona; posa fusa o rifittata sui keypoint fusi.
 3. Mantenere l'uscita `con` a 18 punti (o una nuova uscita versionata) per i consumatori Kafka esistenti.
 
-Partire dal percorso live funzionante (`346fd94` + `ENABLE_PATCH_FOR_ICE` come opzione), sistemare i problemi della sezione 4 e usare il banco Vicon per ogni modifica.
+Partire dal percorso live funzionante (`346fd94` + `ENABLE_PATCH_FOR_ICE` come opzione), sistemare i problemi della sezione 4 e usare entrambi i banchi per ogni modifica. Finora il riferimento da battere è l'aggregatore 2023 senza 2.5D: 5,8 cm sul Vicon, 3,7 cm con 7 cambi di ID su Panoptic. COMETH v6 su Panoptic non regge il tempo reale (sezione 6.4).
 
 ---
 
@@ -300,3 +338,4 @@ Partire dal percorso live funzionante (`346fd94` + `ENABLE_PATCH_FOR_ICE` come o
 - Stato attuale del cluster K3s (dopo il blackout del 2025, da chiedere al team ICE) e se la MR !1 (`befine-edge` v5 → v6) è stata approvata e applicata. L'11-12-2026 era aperta, non ancora approvata.
 - `config.ini` reali delle Jetson (`/home/jetson/parco/configuration`), dove aggiungere `format=both`.
 - Altri consumatori Kafka di `opera_data_human_pose_aggregator`, oltre al viewer.
+- CPU dei nodi del cluster ICE su cui gira l'aggregatore (per capire se COMETH regge il tempo reale con più persone).

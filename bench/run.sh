@@ -1,0 +1,107 @@
+#!/bin/bash
+# Aggregator bench: replays per-camera edge-node recordings through the 2.5D republisher and the aggregator of this
+# repo, like the ICE cluster does, and records the aggregator output.
+#
+#   bench/run.sh <bench> <label> <cam1.json> ... <camN.json> [topic=file ...]
+#
+# <bench> is a folder of bench/ (vicon, panoptic) with cfg/cameras (camera names, one per line, in the order of the
+# files), cfg/aggregator.ini (subscribes befine/<camera>), cfg/E_<camera>.txt and cfg/K_<camera>.txt (republisher).
+# The camera files are old-format recordings, published on befine/<camera>/3d. Extra topic=file pairs are passed to
+# replay.py as they are, e.g. the SMPL-X streams of format=both (see <bench>/data/README.md):
+#   befine/nx4/3d/smplx=bench/vicon/data/nx4_s0_lift_smplx.json befine/nx4/3d/meta=bench/vicon/data/nx4_meta.json ...
+# Both benches use a world in metres with Z up and the floor at z = 0: in revisions that have util/GlobalOption.py
+# HEIGHT_AXIS/ARROW_UP (master is set for the old Y-down Panoptic world) the copy is set to Z up.
+#
+# Env: REV=<git rev> runs that commit (default: the working tree, uncommitted changes included); production
+#        befine-aggregator:v6 = REV=346fd94 RAW3D=1.
+#      RAW3D=1 sets ENABLE_PATCH_FOR_ICE=True in communication/mqtt_communication.py, as in the production image:
+#        the aggregator reads <topic>/3d (raw edge output) and the 2.5D republisher is bypassed. RAW3D=0 (default)
+#        reads <topic>, i.e. the republisher output.
+#      CONVERT=true|false 2.5D conversion in the republisher (default true), only matters with RAW3D=0.
+#      AGGREGATOR=cometh|standard (default: the revision's own default, cometh since 2024 as in production; the 2023
+#        code, REV=117e047, has no --aggregator flag and no ENABLE_PATCH_FOR_ICE: run it with RAW3D=0 and
+#        CONVERT=false to skip the 2.5D), AGG_ARGS=extra multip_aggregator args.
+#      IMAGE=<docker image> runs a published aggregator image instead (its own flag value applies).
+# Output: bench/out/<bench>/<label>_agg.jsonl (+ logs). Score it with mqtt_maeve_cpp/tool/eval_aggregator.py (Vicon,
+# one person) or mqtt_maeve_cpp/tool/eval_multi.py (Panoptic, several people).
+set -euo pipefail
+B=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$B/.." && pwd)
+PY=$REPO/.venv/bin/python
+PORT=18831
+BENCH=$1; LABEL=$2; shift 2
+CFG=$B/$BENCH/cfg
+mapfile -t CAMS < "$CFG/cameras"
+[ $# -ge ${#CAMS[@]} ] || { echo "need ${#CAMS[@]} recordings (${CAMS[*]})" >&2; exit 2; }
+OUT=$B/out/$BENCH
+mkdir -p "$OUT"
+docker rm -f bench-mqtt bench-agg >/dev/null 2>&1 || true
+docker run -d --rm --name bench-mqtt --network host -v "$B/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
+    eclipse-mosquitto:2 >/dev/null
+sleep 2
+PIDS=()
+cleanup() {
+    kill "${PIDS[@]}" 2>/dev/null || true
+    [ -n "${IMAGE:-}" ] && docker logs bench-agg > "$OUT/${LABEL}_aggregator.log" 2>&1
+    docker rm -f bench-mqtt bench-agg >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+# production republisher = image befine-edge:republisher-25d (2023); on master tool/from_3d_to_25d.py no longer
+# imports (communication/ changed), so it runs from the 2023 tree
+REP=$B/out/republisher-2023
+[ -d "$REP" ] || { mkdir -p "$REP" && git -C "$REPO" archive 117e047 | tar -x -C "$REP"; }
+for cam in "${CAMS[@]}"; do
+    cat > "$OUT/republisher_$cam.ini" <<EOF
+[SUBSCRIBE-COMMUNICATION]
+communicator=mqtt
+broker-ip=127.0.0.1
+port=$PORT
+topic=befine/$cam/3d
+clientid=republisher-$cam-sub
+username=
+password=
+qos=0
+auth=false
+
+[PUBLISH-COMMUNICATION]
+communicator=mqtt
+broker-ip=127.0.0.1
+port=$PORT
+topic=befine/$cam
+clientid=republisher-$cam-pub
+username=
+password=
+qos=0
+auth=false
+
+[GENERAL]
+convert=${CONVERT:-true}
+debug=false
+EOF
+    (cd "$REP" && exec "$PY" tool/from_3d_to_25d.py -c "$OUT/republisher_$cam.ini" \
+        --extrinsic "$CFG/E_$cam.txt" --intrinsic "$CFG/K_$cam.txt" -l ERROR) > "$OUT/${LABEL}_rep_$cam.log" 2>&1 &
+    PIDS+=($!)
+done
+if [ -z "${IMAGE:-}" ]; then
+    # run from a copy so that REV/RAW3D never touch the working tree
+    AGG=$OUT/agg-$LABEL
+    rm -rf "$AGG" && mkdir -p "$AGG"
+    if [ -n "${REV:-}" ]; then git -C "$REPO" archive "$REV" | tar -x -C "$AGG"
+    else rsync -a --exclude .git --exclude .venv --exclude bench --exclude COMETH "$REPO/" "$AGG/"; fi
+    ln -s "$REPO/COMETH" "$AGG/COMETH"
+    sed -i "s/^ENABLE_PATCH_FOR_ICE = .*/ENABLE_PATCH_FOR_ICE = $([ "${RAW3D:-0}" = 1 ] && echo True || echo False)/" \
+        "$AGG/communication/mqtt_communication.py"
+    if [ -f "$AGG/util/GlobalOption.py" ]; then
+        sed -i -e 's/^ARROW_UP = .*/ARROW_UP = 1/' -e 's/^HEIGHT_AXIS = .*/HEIGHT_AXIS = 2/' "$AGG/util/GlobalOption.py"
+    fi
+    (cd "$AGG" && exec "$PY" multip_aggregator.py --config "$CFG/aggregator.ini" --subscriber mqtt --log ERROR \
+        ${AGGREGATOR:+--aggregator "$AGGREGATOR"} ${AGG_ARGS:-}) > "$OUT/${LABEL}_aggregator.log" 2>&1 &
+    PIDS+=($!)
+else
+    docker run -d --rm --name bench-agg --network host -v "$CFG/aggregator.ini:/mnt/nas/config.ini:ro" "$IMAGE" \
+        python3 multip_aggregator.py --config /mnt/nas/config.ini --subscriber mqtt --log ERROR ${AGG_ARGS:-} >/dev/null
+fi
+sleep 15   # torch + nimblephysics import
+PAIRS=()
+for i in "${!CAMS[@]}"; do PAIRS+=("befine/${CAMS[$i]}/3d=$1"); shift; done
+"$PY" "$B/replay.py" --port $PORT --out "$OUT/${LABEL}_agg.jsonl" "${PAIRS[@]}" "$@"

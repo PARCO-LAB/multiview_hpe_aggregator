@@ -11,7 +11,7 @@ camera come from the same run: the points in `_new.json` are the keypoints in `_
 | `nxN_meta.json` | `.../3d/meta` (retained) | one object: `joint_names`, `keypoint_names`, `extrinsics`, SMPL-X settings, camera `K` |
 
 The message format is documented in `mqtt_maeve_cpp/README.md` (§ MQTT interface). Replay all of them with
-`../run.sh <label> nx4_new nx5_new nx6_new befine/nxN/3d/smplx=... befine/nxN/3d/meta=...` (see `run.sh`).
+`bench/run.sh vicon <label> nx4_new nx5_new nx6_new befine/nxN/3d/smplx=... befine/nxN/3d/meta=...` (see `bench/run.sh`).
 
 Regenerate (parco06 GPU, ~3 min per camera from the NAS):
 
