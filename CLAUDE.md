@@ -12,7 +12,7 @@ Current work happens on branch `bevibe-aggregator`: a new aggregator that also u
 
 ## Environment
 
-- Python 3.10 in the existing `.venv`. Always use `.venv/bin/python`. Versions are pinned for COMETH (torch 1.13.1 CPU, nimblephysics 0.10.36, cvxpy 1.2.1, numpy 1.21.6, scipy 1.10.1, paho-mqtt 1.6.1). Other versions crash `DynamicSkeleton()` or break cvxpy. Use the `uv` recipe in `ISTRUCTIONS.md` §5 if the venv has to be rebuilt. `requirements.txt` is unpinned and is only used by the Dockerfiles.
+- Python 3.10 in the existing `.venv` (numba 0.56.4 added for the new aggregator's SMPL-X solver; it does not change numpy/scipy). Always use `.venv/bin/python`. Versions are pinned for COMETH (torch 1.13.1 CPU, nimblephysics 0.10.36, cvxpy 1.2.1, numpy 1.21.6, scipy 1.10.1, paho-mqtt 1.6.1). Other versions crash `DynamicSkeleton()` or break cvxpy. Use the `uv` recipe in `ISTRUCTIONS.md` §5 if the venv has to be rebuilt. `requirements.txt` is unpinned and is only used by the Dockerfiles.
 - `./COMETH` is a separate git clone that git ignores (`PARCO-LAB/COMETH`). It must stay at revision `a5593b0` (or `a30895c` to match production). Newer COMETH revisions do not work with this repo.
 
 ## Commands
@@ -57,6 +57,9 @@ The flow is: subscriber → aggregator loop → publisher. `multip_aggregator.py
 - **New aggregator, `bevibe_agg/` + `bevibe_aggregator.py`** (`ISTRUCTIONS.md` §8.1). It is independent of the old code and needs only numpy and scipy. It reads the same INI, plus an optional `[BEVIBE]` section: `input-suffix` (replaces `ENABLE_PATCH_FOR_ICE`), `source`, `min-conf`, and `assoc.*`/`fusion.*`/`track.*` parameters, which `--set` can override. It runs on message timestamps, so offline (`python -m bevibe_agg.offline`) and live runs give identical output.
   - Flow: `inputs.py` decodes the old-format, `smplx` and `meta` topics into per-camera frames. `aggregator.py` runs association, track creation and merging. `fusion.py` holds the multi-view fusion methods; the default `ray` uses the camera positions from `meta`. `tracker.py` holds the per-joint filters.
   - Optional SMPL-X output (`smplx-model` in `[BEVIBE]`, off by default): `smplx_fit.py` runs the edge node's closed-form IK (`bevibe_agg/smplx/`, a copy of `mqtt_maeve_cpp/bevibe_edge/smplx_ik.py` to keep in sync) on each track and adds a `smplx` field per person in `con`, or publishes it on `smplx-topic`. `SMPLX_NEUTRAL.npz` is licensed: load it from the NAS (`HUMAN_MODEL/SMPL_MODELS/`), never commit it.
+  - The SMPL-X solver has three implementations that must stay in sync and agree to 1e-12 (`bench/check_ik_batch.py`): `smplx/ik.py` (reference, from the edge node, plus a `_fraction` fix), `ik_batch.py` (vectorized numpy), and `ik_numba.py` (compiled, the default when numba is installed: optional, see `requirements-bevibe.txt`).
+  - Live, `bevibe_aggregator.py` runs three processes, decoder → aggregator → output, with catch-up when late. Offline (`Pipeline.feed`) runs the same stages in sequence, so outputs are identical.
+  - `bench/stress.py <bench> K` builds a K-times-replicated bench to test with many people.
   - Run it live with `AGGREGATOR=bevibe bench/run.sh ...`. Compare configurations offline with `.venv/bin/python bench/sweep.py 'label:fusion.method=median,...'` or `--grid methods|panoptic` (`--bench vicon 'panoptic*'` = every bench; `smplx=1` also scores the SMPL-X joints).
 - `tool/from_3d_to_25d.py` is the 2.5D republisher. Production runs the 2023 version of it from commit `117e047`, because the master copy no longer imports.
 

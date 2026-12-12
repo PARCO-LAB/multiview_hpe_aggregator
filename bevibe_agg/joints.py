@@ -39,6 +39,15 @@ N_EXTRA = len(EXTRA)
 EXTRA_LR = [(EXTRA.index('left_' + n), EXTRA.index('right_' + n)) for n in ('eye', 'big_toe', 'small_toe', 'heel')]
 
 
+def fill_midpoints_many(xyz: np.ndarray, conf: np.ndarray) -> None:
+    """fill_midpoints on (P, 18, 3) / (P, 18), in place."""
+    for name, (a, b) in MIDPOINTS.items():
+        i, ia, ib = J[name], J[a], J[b]
+        both = (conf[:, ia] > 0) & (conf[:, ib] > 0)
+        xyz[:, i] = np.where(both[:, None], (xyz[:, ia] + xyz[:, ib]) / 2, np.nan)
+        conf[:, i] = np.where(both, np.minimum(conf[:, ia], conf[:, ib]), 0.0)
+
+
 def keypoint_index(keypoint_names, parts=LEGACY_PARTS) -> np.ndarray:
     """For each joint of `parts`, the index of the same-named keypoint in `keypoint_names`, or -1."""
     names = list(keypoint_names)

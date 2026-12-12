@@ -1,0 +1,8 @@
+# New aggregator only (bevibe_aggregator.py + bevibe_agg/); the old ones use requirements.txt.
+numpy>=1.21
+scipy>=1.7
+paho-mqtt>=1.6,<2      # 2.x changed the Client constructor
+kafka-python>=2.0
+# Optional, for the SMPL-X output with many people (compiled IK, ~0.15 ms per person instead of ~2.3 ms).
+# Compiles once at the first start (~30 s, cached in $NUMBA_CACHE_DIR or ~/.cache/bevibe_numba).
+numba>=0.56

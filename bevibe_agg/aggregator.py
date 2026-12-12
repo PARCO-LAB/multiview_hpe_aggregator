@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .fusion import FusionParams, fuse, views
+from .fusion import FusionParams, fuse_flat
 from .inputs import Detection, Frame
 from .joints import LR_PAIRS, N_EXTRA, N_JOINTS, TORSO
 from .tracker import Track, TrackParams
@@ -55,7 +55,8 @@ def dist_matrix(A: np.ndarray, B: np.ndarray, min_common: int, joints=None) -> n
     than min_common joints in common."""
     if joints is not None:
         A, B = A[:, joints], B[:, joints]
-    d = np.linalg.norm(A[:, None] - B[None], axis=3)          # (n, m, J), NaN where either is missing
+    D = A[:, None] - B[None]
+    d = np.sqrt((D * D).sum(axis=3))                           # (n, m, J), NaN where either is missing
     ok = np.isfinite(d)
     cnt = ok.sum(2)
     with np.errstate(invalid='ignore', divide='ignore'):
@@ -63,11 +64,14 @@ def dist_matrix(A: np.ndarray, B: np.ndarray, min_common: int, joints=None) -> n
     return np.where(cnt >= min_common, mean, np.inf)
 
 
+# joint order of a skeleton with left and right swapped
+MIRROR = np.arange(N_JOINTS)
+for _l, _r in LR_PAIRS:
+    MIRROR[[_l, _r]] = _r, _l
+
+
 def mirrored(xyz: np.ndarray) -> np.ndarray:
-    m = xyz.copy()
-    for l, r in LR_PAIRS:
-        m[[l, r]] = xyz[[r, l]]
-    return m
+    return xyz[MIRROR]
 
 
 class Aggregator:
@@ -98,17 +102,21 @@ class Aggregator:
         assigned: Dict[int, List[Detection]] = {}
         leftovers: List[Detection] = []
         joints = TORSO if a.torso_only else None
+        if self.tracks:
+            pos0 = np.stack([tr.pos for tr in self.tracks])
+            vel0 = np.stack([tr._vel() for tr in self.tracks])
+            t0 = np.array([tr.t for tr in self.tracks])
         for f in frames:
             dets = f.detections
             if not dets:
                 continue
             if self.tracks:
-                preds = np.stack([tr.predict(f.t) for tr in self.tracks])
+                preds = pos0 + vel0 * ((f.t - t0) / 1000.0)[:, None, None]   # Track.predict(f.t) of every track
                 X = np.stack([d.xyz for d in dets])
                 C = dist_matrix(X, preds, a.min_common, joints)
                 flip = np.zeros(C.shape, dtype=bool)
                 if a.fix_mirror:
-                    Cm = dist_matrix(np.stack([mirrored(x) for x in X]), preds, a.min_common, joints)
+                    Cm = dist_matrix(X[:, MIRROR], preds, a.min_common, joints)
                     flip = Cm < 0.5 * C
                     C = np.where(flip, Cm, C)
                 C = np.where(C <= a.gate, C, 1e6)
@@ -123,24 +131,25 @@ class Aggregator:
                 leftovers += [d for i, d in enumerate(dets) if i not in used]
             else:
                 leftovers += dets
+        # fuse the views of the tracks and of the new people in one go
+        updates = list(assigned.items())
+        groups = [g for g in self._cluster(leftovers) if len({d.cam for d in g}) >= a.min_views_new]
+        fused = self._fuse_many([(dets, self.tracks[k]) for k, dets in updates] + [(g, None) for g in groups], T)
         # update the tracks
-        for k, dets in assigned.items():
+        for (k, dets), (z, n, ze) in zip(updates, fused):
             tr = self.tracks[k]
-            z, n, ze = self._fuse(dets, tr, T)
             tr.update(T, z, n)
             if ze is not None:
                 tr.update_extra(T, ze)
             tr.cams = {d.cam for d in dets}
         # new tracks
-        for group in self._cluster(leftovers):
-            if len({d.cam for d in group}) >= a.min_views_new:
-                z, n, ze = self._fuse(group, None, T)
-                if np.isfinite(z[:, 0]).sum() >= a.min_common:
-                    tr = Track(T, z, n, self.p.track)
-                    tr.cams = {d.cam for d in group}
-                    if ze is not None:
-                        tr.update_extra(T, ze)
-                    self.tracks.append(tr)
+        for group, (z, n, ze) in zip(groups, fused[len(updates):]):
+            if np.isfinite(z[:, 0]).sum() >= a.min_common:
+                tr = Track(T, z, n, self.p.track)
+                tr.cams = {d.cam for d in group}
+                if ze is not None:
+                    tr.update_extra(T, ze)
+                self.tracks.append(tr)
         self._merge(T)
         self.tracks = [tr for tr in self.tracks if T - tr.t_update <= a.timeout_ms]
         out = []
@@ -149,26 +158,39 @@ class Aggregator:
                 out.append((tr.id, tr.output(T), tr))
         return out, [f.frame_id for f in frames]
 
-    def _fuse(self, dets: List[Detection], tr: Optional[Track], T: float):
-        """Fused 18 joints, views per joint, and fused joints.EXTRA keypoints (None if no view has them). Every
-        fusion method works joint by joint, so the extra keypoints are fused in the same call; with `time_align`
-        each view is moved to T with the track velocity (the mean one for the extra keypoints)."""
-        xyz, conf, centers = views(dets, self.centers)
-        has_ext = any(d.ext_xyz is not None for d in dets)
-        if has_ext:
-            ext = np.stack([d.ext_xyz if d.ext_xyz is not None else np.full((N_EXTRA, 3), np.nan) for d in dets])
-            ext_c = np.stack([d.ext_conf if d.ext_conf is not None else np.zeros(N_EXTRA) for d in dets])
-            xyz, conf = np.concatenate([xyz, ext], axis=1), np.concatenate([conf, ext_c], axis=1)
-        if self.p.assoc.time_align and tr is not None:
-            v = tr._vel()
-            if has_ext:
-                v = np.concatenate([v, np.broadcast_to(v.mean(0), (N_EXTRA, 3))])
-            dt = np.array([(T - d.t) / 1000.0 for d in dets])
-            xyz = xyz + v[None] * dt[:, None, None]
-        z, n = fuse(xyz, conf, centers, self.p.fusion)
-        if has_ext:
-            return z[:N_JOINTS], n[:N_JOINTS], z[N_JOINTS:]
-        return z, n, None
+    def _fuse_many(self, jobs, T: float):
+        """[(detections, track or None)] -> [(fused 18 joints, views per joint, fused joints.EXTRA keypoints or None)].
+        Every fusion method works joint by joint, so the extra keypoints are fused with the joints and all the people
+        in one call (fusion.fuse_flat); with `time_align` each view is moved to T with its track's velocity (the mean
+        one for the extra keypoints)."""
+        if not jobs:
+            return []
+        dets = [d for ds, _ in jobs for d in ds]
+        full = [d.full() for d in dets]
+        FX = np.stack([f[0] for f in full])
+        FC = np.stack([f[1] for f in full])
+        task = np.repeat(np.arange(len(jobs)), [len(ds) for ds, _ in jobs])
+        slot = np.concatenate([np.arange(len(ds)) for ds, _ in jobs])
+        CEN = np.full((len(dets), 3), np.nan)
+        for k, d in enumerate(dets):
+            c = self.centers.get(d.cam)
+            if c is not None:
+                CEN[k] = c
+        if self.p.assoc.time_align:
+            moving = np.array([tr is not None for _, tr in jobs])
+            if moving.any():
+                V = np.zeros((len(jobs), N_JOINTS + N_EXTRA, 3))
+                for i, (_, tr) in enumerate(jobs):
+                    if tr is not None:
+                        v = tr._vel()
+                        V[i, :N_JOINTS] = v
+                        V[i, N_JOINTS:] = v.mean(0)
+                dt = np.array([(T - d.t) / 1000.0 for d in dets])
+                rows = np.flatnonzero(moving[task])
+                FX[rows] = FX[rows] + V[task[rows]] * dt[rows, None, None]
+        M, N = fuse_flat(FX, FC, CEN, task, slot, len(jobs), self.p.fusion)
+        has_ext = [any(d.ext_xyz is not None for d in ds) for ds, _ in jobs]
+        return [(M[i, :N_JOINTS], N[i, :N_JOINTS], M[i, N_JOINTS:] if has_ext[i] else None) for i in range(len(jobs))]
 
     def _cluster(self, dets: List[Detection]) -> List[List[Detection]]:
         """Greedy grouping across cameras: closest pairs first, one detection per camera per group."""
@@ -202,7 +224,8 @@ class Aggregator:
         a = self.p.assoc
         if len(self.tracks) < 2:
             return
-        P = np.stack([tr.predict(T) for tr in self.tracks])
+        P = np.stack([tr.pos for tr in self.tracks]) + np.stack([tr._vel() for tr in self.tracks]) * (
+            (T - np.array([tr.t for tr in self.tracks])) / 1000.0)[:, None, None]
         D = dist_matrix(P, P, a.min_common)
         drop = set()
         order = sorted(range(len(self.tracks)), key=lambda k: (self.tracks[k].t_first, self.tracks[k].id))

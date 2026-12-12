@@ -3,7 +3,8 @@
 Each configuration is `label:key=value,key=value,...` where the keys are the bevibe_agg parameters (`assoc.*`,
 `fusion.*`, `track.*`) plus `source` (auto|legacy|smplx), `min_conf`, `meta` (0 = drop the <topic>/meta messages,
 i.e. no camera positions, as with the edge nodes in format=legacy) and `smplx` (1 = also fit SMPL-X, model from
-$SMPLX_MODEL or the NAS; the score then also has `smplx_fk`, the same metrics on the SMPL-X joints). Outputs go to
+$SMPLX_MODEL or the NAS; the score then also has `smplx_fk`, the same metrics on the SMPL-X joints) with
+`smplx_solver` (auto|numba|batch|python, see bevibe_agg/smplx_fit.py). Outputs go to
 bench/out/offline/<bench>/<label>_agg.jsonl, scores to bench/out/offline/sweep_<timestamp>.json. A bench is a folder of
 bench/ with cfg/cameras and data/ (see bench_pairs); `vicon` is scored against the Vicon take, any other bench
 against its data/gt.json.gz. Scoring uses
@@ -29,6 +30,7 @@ sys.path.insert(0, TOOLS)
 from bevibe_agg.aggregator import Params  # noqa: E402
 from bevibe_agg.config import apply  # noqa: E402
 from bevibe_agg.offline import load_messages, run, write  # noqa: E402
+from bevibe_agg.smplx_fit import SmplxParams  # noqa: E402
 
 NAS = os.path.expanduser('~/nas/BEFINE/validation_04_02_2022')
 SMPLX_MODEL = os.environ.get('SMPLX_MODEL', os.path.expanduser('~/nas/HUMAN_MODEL/SMPL_MODELS/SMPLX_NEUTRAL.npz'))
@@ -68,10 +70,10 @@ _DATA = {}
 
 def parse_config(spec):
     label, _, rest = spec.partition(':')
-    opts, sets = {'source': 'auto', 'min_conf': 0.0, 'meta': True, 'smplx': False}, []
+    opts, sets = {'source': 'auto', 'min_conf': 0.0, 'meta': True, 'smplx': False, 'smplx_solver': 'auto'}, []
     for kv in filter(None, rest.split(',')):
         k, _, v = kv.partition('=')
-        if k in ('source',):
+        if k in ('source', 'smplx_solver'):
             opts[k] = v
         elif k == 'min_conf':
             opts[k] = float(v)
@@ -114,7 +116,7 @@ def job(args):
     if not opts['meta']:
         retained = [(t, m) for t, m in retained if not t.endswith('/meta')]
     out = run(_DATA[bench + '_pairs'], params, '/3d', opts['source'], opts['min_conf'], preloaded=(retained, msgs),
-              smplx_model=SMPLX_MODEL if opts['smplx'] else '')
+              smplx_model=SMPLX_MODEL if opts['smplx'] else '', smplx_params=SmplxParams(solver=opts['smplx_solver']))
     dt = time.time() - t0
     od = os.path.join(REPO, 'bench/out/offline', bench)
     os.makedirs(od, exist_ok=True)

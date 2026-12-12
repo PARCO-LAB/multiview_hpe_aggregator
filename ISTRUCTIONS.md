@@ -142,6 +142,7 @@ uv venv -p 3.10 .venv
 uv pip install -p .venv/bin/python torch==1.13.1 --index-url https://download.pytorch.org/whl/cpu
 uv pip install -p .venv/bin/python nimblephysics==0.10.36 cvxpy==1.2.1 numpy==1.21.6 scipy==1.10.1 \
     scikit-learn==1.2.2 pandas==1.5.3 matplotlib kafka-python paho-mqtt==1.6.1 pykalman typed-argument-parser requests
+uv pip install -p .venv/bin/python numba==0.56.4   # nuovo aggregatore, solver SMPL-X compilato (facoltativo)
 ```
 
 Il `.venv` è già creato e funziona. Con versioni diverse (es. nimblephysics recente) `DynamicSkeleton()` va in core dump.
@@ -382,7 +383,26 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 - **Banchi:**
   - `AGGREGATOR=bevibe bench/run.sh ...` lo fa girare live. I flussi `smplx`/`meta` vanno passati come coppie in più (sezione 6.1).
   - `bench/sweep.py` confronta molte configurazioni offline e in parallelo: `.venv/bin/python bench/sweep.py 'nome:fusion.method=median,track.filter=ema' ... [--bench vicon 'panoptic*']`, oppure `--grid methods` / `--grid panoptic`. `smplx=1` aggiunge il fit SMPL-X e ne valuta i giunti (riga `SMPL-X joints`).
-- **Costo:** ~4,5 ms per passo con 5 camere e 3 persone, cioè circa il 20% di una CPU a 30 Hz; ~10 ms con 7 persone (ultimatum1: 18 s di calcolo per 60 s di dati, ~30% di una CPU).
+- **Live a tre processi** (`processes = true`, default; `false` = tutto in un processo):
+  - **decoder:** MQTT, JSON e `InputDecoder`. Dai messaggi `smplx` taglia prima del parse i campi che non servono (pose, forma, 55 giunti: 3/4 dei numeri), con fallback al parse completo;
+  - **aggregatore:** associazione, fusione e tracce;
+  - **output:** fit SMPL-X, JSON e pubblicazione.
+  - I dati fra i processi sono array numpy (`Frame`, `Step` in `pipeline.py`), quindi l'output è identico all'offline, SMPL-X compreso (verificato in live con 1 e 3 processi).
+  - **In ritardo:** se a uno stadio aspettano più di `max-backlog` elementi (default 60), tiene solo l'ultimo per camera, così la latenza resta limitata. Se all'output aspettano più di `smplx-max-backlog` passi (default 3), quel passo esce senza `smplx`.
+  - **Arresto:** i figli escono se il padre muore (anche `kill -9`) e il padre li ferma su SIGTERM/SIGINT. Senza questo, un decoder orfano restava connesso al broker con lo stesso client id e buttava fuori quello nuovo (visto al banco).
+- **Costo per stadio** (CPU per 60 s di dati, ognuno su un core; banchi `bench/stress.py`: ultimatum1 replicato 3 e 5 volte, a 12 m di distanza):
+
+  | Persone | decoder | aggregatore | output con SMPL-X |
+  |---|---|---|---|
+  | 2,5 (haggling) | 4% | 5% | 3% |
+  | 7 (ultimatum1) | 7% | 9% | 7% |
+  | 21 (×3) | 15% | 22% | 20% |
+  | 35 (×5) | 22% | 39% | 33% |
+
+  All'inizio di questo lavoro 7 persone costavano 75 s di CPU su un core solo (32 s aggregatore + 43 s SMPL-X). L'output vettorizzato è identico al bit (35 configurazioni × 7 banchi).
+  - **Live, tutte e 6 le sequenze e ×3 (21 persone):** SMPL-X sul 100% dei passi, code a 0–3, niente scartato.
+  - **×5 (35 persone):** in live il limite è il banco. Replayer Python più mosquitto non reggono 14 MB/s: anche il client C del broker riceve solo ~76% dei messaggi. Il live a 35 persone misura quindi l'harness, non l'aggregatore.
+
 - **Uscita SMPL-X** (facoltativa, spenta di default; `bevibe_agg/smplx_fit.py`):
   - Si attiva con `smplx-model = <path>/SMPLX_NEUTRAL.npz` in `[BEVIBE]` (o `--set smplx-model=...`; offline `--smplx-model`). Il modello è sul NAS in `HUMAN_MODEL/SMPL_MODELS/`: va montato, non copiato nel repo né in immagini pubbliche.
   - Per ogni traccia gira lo **stesso solver del nodo edge**: IK in forma chiusa e corporatura (10 betas) dalle mediane delle lunghezze delle ossa. `bevibe_agg/smplx/` è una copia di `mqtt_maeve_cpp/bevibe_edge/smplx_ik.py` e `skeleton.py` (commit 1a7d3db), da tenere allineata. L'ingresso sono i 18 giunti fusi più 8 keypoint Halpe fusi apposta (occhi, alluci, mignoli, talloni), che orientano testa e piedi. Col solo formato vecchio mancano, e testa e piedi restano in posa di riposo.
@@ -391,7 +411,17 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
     - con `smplx-topic = <topic>`: su un topic separato, come messaggio frame del formato v1 del nodo edge (`node: "aggregator"`, `people[].id` = `body_id`), e `con` resta identico a prima.
   - Campi per persona, come il formato v1 del nodo edge, mondo Z-up: `pelvis`, `global_orient`, `body_pose` (21×3), mani/mascella/espressione a zero, `betas` (16), `joints` (55 giunti in FK, `smplx-joints` = 0/22/55).
   - Precisione sul Vicon: i giunti SMPL-X (FK) fanno 6,7 cm di mediano contro i 5,0 cm dei keypoint fusi, e stanno a 2–5 cm dai keypoint. È il prezzo di ossa rigide e corporatura stimata. Per la posizione dei giunti i `keypoints` restano più precisi; SMPL-X serve per rotazioni e forma del corpo.
-  - Costo: ~2–3 ms per persona per passo (solver Python, tante piccole operazioni numpy, nessun collo di bottiglia unico). Con 7 persone a 30 Hz il fit da solo occupa ~60% di una CPU. Nel live, se in coda ci sono più di `smplx-max-backlog` messaggi (default 30, ~0,1 s), il passo esce senza `smplx`, così i keypoint non restano mai indietro. Offline non salta niente, quindi resta deterministico.
+  - **Solver** (`smplx.solver`, default `auto`):
+    - `numba`: `smplx/ik_numba.py`, lo stesso algoritmo compilato, ~0,15 ms per persona;
+    - `batch`: `ik_batch.py`, numpy vettorizzato su tutte le persone di un passo;
+    - `python`: `ik.py`, quello del nodo edge, ~2,3 ms per persona.
+    - I tre coincidono a 1e-12 (`bench/check_ik_batch.py`). numba è facoltativo (`requirements-bevibe.txt`); senza, `auto` usa `batch`/`python`.
+    - La prima volta compila in ~30 s, con cache in `$NUMBA_CACHE_DIR` o `~/.cache/bevibe_numba`. Nell'immagine Docker va fatto al build: `python -m bevibe_agg.smplx.ik_numba` non richiede il modello. `run.sh` lo fa prima di avviare l'aggregatore.
+  - **Bug trovato nel solver del nodo edge** (`mqtt_maeve_cpp/bevibe_edge/smplx_ik.py`, `_fraction`):
+    - con rotazioni fra ~170° e 179,94° l'asse viene dalla parte antisimmetrica senza normalizzarlo, e gli errori di arrotondamento lo rendono non unitario;
+    - il risultato non è più una rotazione, e `_fit_chain` amplifica l'errore in 20 iterazioni;
+    - scipy alla fine lo nasconde riproiettando, ma le posizioni intermedie (arti) sono sbagliate;
+    - qui è corretto in `ik.py`: quaternione da 0,1 rad sotto 180° e asse normalizzato. Va portato anche nel nodo edge.
   - Errore dei giunti SMPL-X (FK) rispetto ai keypoint fusi, offline, mediano:
 
     | Banco | keypoint | giunti SMPL-X |
@@ -430,6 +460,7 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 **Prossimi passi possibili:**
 - dare le posizioni delle camere da config, così `ray` funziona anche in `format=legacy`;
 - SMPL-X: un filtro sulle rotazioni (il nodo edge usa One Euro) e un fit più accurato (ottimizzazione invece della forma chiusa) se 6,7 cm non bastano;
+- portare la correzione di `_fraction` nel nodo edge (`mqtt_maeve_cpp`);
 - take multi-persona più difficili;
 - un'immagine Docker leggera (`requirements` minimi) per la produzione.
 

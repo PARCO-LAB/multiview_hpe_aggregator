@@ -47,10 +47,11 @@ def load_messages(pairs):
     return retained, [(topic, m) for _, _, topic, m in msgs]
 
 
-def run(pairs, params: Params, suffix='/3d', source='auto', min_conf=0.0, preloaded=None, smplx_model=''):
+def run(pairs, params: Params, suffix='/3d', source='auto', min_conf=0.0, preloaded=None, smplx_model='',
+        smplx_params=None):
     retained, msgs = preloaded if preloaded is not None else load_messages(pairs)
     pipe = Pipeline(bases_from_topics([p.split('=', 1)[0] for p in pairs], suffix), params, suffix, source,
-                    min_conf, smplx_model=smplx_model)
+                    min_conf, smplx_model=smplx_model, smplx_params=smplx_params)
     out = []
     for topic, m in retained + msgs:
         r = pipe.feed(topic, m)

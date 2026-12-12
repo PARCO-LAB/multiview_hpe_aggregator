@@ -96,7 +96,10 @@ if [ -z "${IMAGE:-}" ]; then
         sed -i -e 's/^ARROW_UP = .*/ARROW_UP = 1/' -e 's/^HEIGHT_AXIS = .*/HEIGHT_AXIS = 2/' "$AGG/util/GlobalOption.py"
     fi
     if [ "${AGGREGATOR:-}" = bevibe ]; then
-        # new aggregator (bevibe_agg): reads <topic>/3d (+ /smplx, /meta) itself, RAW3D/CONVERT do not apply
+        # new aggregator (bevibe_agg): reads <topic>/3d (+ /smplx, /meta) itself, RAW3D/CONVERT do not apply.
+        # Compile the numba SMPL-X solver first (cached: ~30 s the first time for this copy, then 0.1 s), so the
+        # aggregator does not miss the start of the replay.
+        (cd "$AGG" && "$PY" -m bevibe_agg.smplx.ik_numba) > "$OUT/${LABEL}_numba.log" 2>&1 || true
         (cd "$AGG" && exec "$PY" bevibe_aggregator.py --config "$CFG/aggregator.ini" --log INFO ${AGG_ARGS:-}) \
             > "$OUT/${LABEL}_aggregator.log" 2>&1 &
     else

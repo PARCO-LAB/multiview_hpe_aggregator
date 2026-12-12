@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .joints import N_JOINTS, fill_midpoints
+from .joints import J as JI, MIDPOINTS
 
 
 @dataclass
@@ -37,32 +37,99 @@ class FusionParams:
 def fuse(xyz: np.ndarray, conf: np.ndarray, centers: Optional[List[Optional[np.ndarray]]],
          p: FusionParams, midpoints: bool = True) -> Tuple[np.ndarray, np.ndarray]:
     """xyz (V, J, 3) with NaN, conf (V, J). Returns the fused (J, 3) (NaN where unknown) and the views per joint.
-    `midpoints`: J is the 18-joint layout, recompute mid_shoulders/mid_hips from the fused pairs."""
+    `midpoints`: J starts with the 18-joint layout, recompute mid_shoulders/mid_hips from the fused pairs."""
+    return fuse_many([(xyz, conf, centers)], p, midpoints)[0]
+
+
+def fuse_many(tasks, p: FusionParams, midpoints: bool = True):
+    """fuse() of several people at once: tasks = [(xyz (V_i, J, 3), conf (V_i, J), centers or None)], same J.
+    Returns [(fused (J, 3), views per joint (J,))], the same as one fuse() per person."""
+    if not tasks:
+        return []
+    J = tasks[0][0].shape[1]
+    FX = np.concatenate([x for x, _, _ in tasks])
+    FC = np.concatenate([c for _, c, _ in tasks])
+    CEN = np.full((len(FX), 3), np.nan)
+    task = np.concatenate([np.full(len(x), i) for i, (x, _, _) in enumerate(tasks)])
+    slot = np.concatenate([np.arange(len(x)) for x, _, _ in tasks])
+    k = 0
+    for x, _, cen in tasks:
+        if cen is not None:
+            for a, c in enumerate(cen):
+                if c is not None:
+                    CEN[k + a] = c
+        k += len(x)
+    m, n = fuse_flat(FX, FC, CEN, task, slot, len(tasks), p, midpoints)
+    return [(m[i], n[i]) for i in range(len(tasks))]
+
+
+def fuse_flat(FX, FC, CEN, task, slot, n_tasks, p: FusionParams, midpoints: bool = True):
+    """The views of several people as flat arrays: FX (D, J, 3), FC (D, J), camera centres CEN (D, 3) (NaN =
+    unknown), task (D,) the person of each view, slot (D,) its position among that person's views. Every fusion
+    method works joint by joint, so the people are laid side by side along the joint axis (views padded with empty
+    ones) and fused in one call. Returns fused (n_tasks, J, 3) and views per joint (n_tasks, J), the same as one
+    fuse() per person."""
+    D, J = FC.shape
+    M = np.full((n_tasks, J, 3), np.nan)
+    N = np.zeros((n_tasks, J), dtype=int)
+    # 'ray' without any camera position falls back to 'robust', person by person
+    known = np.isfinite(CEN[:, 0])
+    has_c = np.zeros(n_tasks, dtype=bool)
+    has_c[task[known]] = True
+    if p.method == 'ray':
+        parts = [('ray', has_c), ('robust', ~has_c)]
+    else:
+        parts = [(p.method, np.ones(n_tasks, dtype=bool))]
+    for method, sel in parts:
+        if not sel.any():
+            continue
+        tasks_sel = np.flatnonzero(sel)
+        remap = np.full(n_tasks, -1)
+        remap[tasks_sel] = np.arange(len(tasks_sel))
+        rows = np.flatnonzero(sel[task])
+        t, s = remap[task[rows]], slot[rows]
+        V, T = int(s.max()) + 1, len(tasks_sel)
+        X = np.full((V, T, J, 3), np.nan)
+        C = np.zeros((V, T, J))
+        X[s, t] = FX[rows]
+        C[s, t] = FC[rows]
+        CC = None
+        if method == 'ray':
+            CC = np.full((V, T, J, 3), np.nan)
+            CC[s, t] = CEN[rows][:, None, :]
+            CC = CC.reshape(V, T * J, 3)
+        m, n = _fuse_core(X.reshape(V, T * J, 3), C.reshape(V, T * J), CC, p, method)
+        M[tasks_sel] = m.reshape(T, J, 3)
+        N[tasks_sel] = n.reshape(T, J)
+    if midpoints:  # they stay consistent with their pair
+        ok = np.all(np.isfinite(M), axis=2)
+        for name, (a, b) in MIDPOINTS.items():
+            i, ia, ib = JI[name], JI[a], JI[b]
+            both = ok[:, ia] & ok[:, ib]
+            M[:, i] = np.where(both[:, None], (M[:, ia] + M[:, ib]) / 2, np.nan)
+    return M, N
+
+
+def _fuse_core(xyz, conf, centers, p: FusionParams, method: str):
     valid = (conf > 0) & np.all(np.isfinite(xyz), axis=2)
     n = valid.sum(axis=0)
     x = np.where(valid[..., None], xyz, 0.0)
     w = np.where(valid, np.maximum(conf, 1e-3) ** p.conf_power, 0.0)
-    if p.method == 'median':
+    if method == 'median':
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', RuntimeWarning)
             m = np.nanmedian(np.where(valid[..., None], xyz, np.nan), axis=0)
-    elif p.method == 'mean':
+    elif method == 'mean':
         m = _wmean(x, valid.astype(float))
-    elif p.method == 'wmean':
+    elif method == 'wmean':
         m = _wmean(x, w)
-    elif p.method == 'robust':
+    elif method == 'robust':
         m = _robust(x, w, p)
-    elif p.method == 'ray' and centers is None:
-        m = _robust(x, w, p)           # no camera positions (no <topic>/meta): the robust mean is better
-    elif p.method == 'ray':
+    elif method == 'ray':
         m = _ray(x, w, centers, p)
     else:
-        raise ValueError('unknown fusion method %r' % p.method)
-    out = np.where((n >= max(1, p.min_views))[:, None], m, np.nan)
-    if midpoints:  # they stay consistent with their pair
-        c = np.where(np.all(np.isfinite(out), axis=1), 1.0, 0.0)
-        fill_midpoints(out, c)
-    return out, n
+        raise ValueError('unknown fusion method %r' % method)
+    return np.where((n >= max(1, p.min_views))[:, None], m, np.nan), n
 
 
 def _wmean(x: np.ndarray, w: np.ndarray) -> np.ndarray:
@@ -103,23 +170,21 @@ def _robust(x: np.ndarray, w: np.ndarray, p: FusionParams) -> np.ndarray:
 
 
 def _info(x: np.ndarray, centers, p: FusionParams) -> np.ndarray:
-    """Information matrices (V, J, 3, 3) of the views."""
+    """Information matrices (V, J, 3, 3) of the views; centers (V, J, 3), NaN where the camera position is unknown
+    (isotropic noise)."""
     V, J, _ = x.shape
     iso = np.eye(3) / (p.dep0 + p.dep2 * 9.0) ** 2
-    A = np.broadcast_to(iso, (V, J, 3, 3)).copy()
     if centers is None:
-        return A
-    for v, c in enumerate(centers):
-        if c is None:
-            continue
-        d = x[v] - c[None]
-        depth = np.maximum(np.linalg.norm(d, axis=1), 0.3)
-        u = d / depth[:, None]
-        uu = u[:, :, None] * u[:, None, :]
-        s_lat = np.maximum(p.lat * depth, 1e-3)
-        s_dep = p.dep0 + p.dep2 * depth ** 2
-        A[v] = (np.eye(3)[None] - uu) / s_lat[:, None, None] ** 2 + uu / s_dep[:, None, None] ** 2
-    return A
+        return np.broadcast_to(iso, (V, J, 3, 3)).copy()
+    known = np.isfinite(centers[..., 0])
+    d = x - np.where(known[..., None], centers, 0.0)
+    depth = np.maximum(np.linalg.norm(d, axis=2), 0.3)
+    u = d / depth[..., None]
+    uu = u[..., :, None] * u[..., None, :]
+    s_lat = np.maximum(p.lat * depth, 1e-3)
+    s_dep = p.dep0 + p.dep2 * depth ** 2
+    A = (np.eye(3) - uu) / s_lat[..., None, None] ** 2 + uu / s_dep[..., None, None] ** 2
+    return np.where(known[..., None, None], A, iso)
 
 
 def _ray(x: np.ndarray, w: np.ndarray, centers, p: FusionParams) -> np.ndarray:
