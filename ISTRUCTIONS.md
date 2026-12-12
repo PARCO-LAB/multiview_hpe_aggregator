@@ -13,10 +13,10 @@ Scritto l'11-12-2026, alla fine della sessione che ha messo in produzione il nuo
 | **Questo repo (aggregatore)** | `/home/emartini/multiview_hpe_aggregator` | `origin` = GitHub `git@github.com:PARCO-LAB/multiview_hpe_aggregator.git`, `master` = versione più recente; il lavoro nuovo va sul branch **`bevibe-aggregator`**. |
 | Mirror GitLab dell'aggregatore | `gitlab.com/ice_laboratory/ice-equipment/opera4.0/befine/multiview_hpe_aggregator` | **Vecchio**: fermo al 19-05-2023 (`117e047`). Non è la fonte di verità. |
 | **COMETH** (dipendenza) | `./COMETH` (clone di `git@github.com:PARCO-LAB/COMETH.git`, ignorato da git) | Va tenuto **a una revisione compatibile** (sezione 5). |
-| **Nodo edge v2 (Python)** | `/home/emartini/mqtt_maeve_cpp`, branch `bevibe-edge-node` | Remoti: `origin` = GitHub `PARCO-LAB/mqtt_maeve_cpp` (ssh), `ice` = mirror GitLab `ice_laboratory/ice-equipment/opera4.0/befine/mqtt_maeve_cpp`. Il tag git `v6` = codice dell'immagine `befine-edge:v6`. Ha un suo `CLAUDE.md`: leggilo. |
+| **Nodo edge v2 (Python)** | `/home/emartini/mqtt_maeve_cpp`, branch `bevibe-edge-node` | Remoti: `origin` = GitHub `PARCO-LAB/mqtt_maeve_cpp` (ssh), `ice` = mirror GitLab `ice_laboratory/ice-equipment/opera4.0/befine/mqtt_maeve_cpp`. I tag git `v6`/`v7` = codice delle immagini `befine-edge:v6`/`v7`. Ha un suo `CLAUDE.md`: leggilo. |
 | **Viewer** `befine-viewer` | `/home/emartini/befine-viewer`, branch `bevibe-viewer` | GitHub `PARCO-LAB/befine-viewer` (+ mirror GitLab identico). Pagina web 3D che mostra le camere (dal republisher) e l'uscita Kafka di questo aggregatore. Contesto nel suo `ISTRUCTIONS.md`. |
 | Manifest Kubernetes di produzione | GitLab `ice_laboratory/ice-software/data-collection-architecture/ice-configuration` | `jetson_cluster/01_befine_edge.yml`, `jetson_cluster/02_befine_republisher.yml`, `80_befine_aggregator.yml`. `master` è protetto (serve un Maintainer): si lavora con merge request. **Il repo contiene credenziali in chiaro: non copiarle mai altrove.** |
-| Registry immagini di produzione | `registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/` | `befine-edge` (v1…v6, `republisher-25d`), `befine-aggregator` (v1…v7, `befine-republisher-25d`), `befine-viewer`. |
+| Registry immagini di produzione | `registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/` | `befine-edge` (v1…v7, `republisher-25d`; v7 = v6 + fix di `smplx_ik._fraction` vicino a 180°, commit `34e9fb8`, fatta il 12-12-2026 con `crane append` di un solo livello su v6), `befine-aggregator` (v1…v7, `befine-republisher-25d`), `befine-viewer`. |
 | Docker Hub del laboratorio | `parcolab/images` (privato) | Nuovo nodo = `maeve-mqtt-befine2.0`, vecchio = `maeve-mqtt-befine1.0`. Password: chiederla all'utente con l'inserimento sicuro, mai salvarla. |
 | Dataset Vicon BeFine | NAS montato in `~/nas` (`//parconas.di.univr.it/MAEVE`), cartella `~/nas/BEFINE/validation_04_02_2022/` | Sezione 6. |
 
@@ -473,7 +473,7 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 - Chiedere prima di modifiche di sistema su parco06 o sulle Jetson (sudo, servizi, rete).
 
 ## 10. Informazioni ancora mancanti
-- Stato attuale del cluster K3s (dopo il blackout del 2025, da chiedere al team ICE) e se la MR !1 (`befine-edge` v5 → v6) è stata approvata e applicata. L'11-12-2026 era aperta, non ancora approvata.
+- Stato attuale del cluster K3s (dopo il blackout del 2025, da chiedere al team ICE) e se la MR !1 (`befine-edge` v5 → v6) è stata approvata e applicata. L'11-12-2026 era aperta, non ancora approvata. Punta ancora a v6: per avere il fix va portata a v7.
 - `config.ini` reali delle Jetson (`/home/jetson/parco/configuration`), dove aggiungere `format=both`.
 - Altri consumatori Kafka di `opera_data_human_pose_aggregator`, oltre al viewer.
 - CPU dei nodi del cluster ICE su cui gira l'aggregatore (per capire se COMETH regge il tempo reale con più persone).
