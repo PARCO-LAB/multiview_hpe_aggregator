@@ -1,5 +1,5 @@
 """Keypoint layouts and the SMPL-X kinematic tree (first 55 joints)."""
-# Copied unchanged from mqtt_maeve_cpp bevibe_edge/skeleton.py (commit 1a7d3db), the edge node's solver: the aggregator fits the
+# Copied unchanged from mqtt_maeve_cpp bevibe_edge/skeleton.py (commit 34e9fb8), the edge node's solver: the aggregator fits the
 # same model on the fused keypoints. Keep the two copies in sync.
 
 HALPE26 = ['nose', 'left_eye', 'right_eye', 'left_ear', 'right_ear', 'left_shoulder', 'right_shoulder', 'left_elbow',

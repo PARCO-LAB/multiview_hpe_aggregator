@@ -5,9 +5,9 @@ The IK sets each joint's world rotation so that the rest-pose bone towards its c
 keypoint; the twist around the bone comes from a second direction (hip/shoulder line, knee/elbow bending plane,
 foot direction, eyes). Joints without measurements keep their previous rotation.
 """
-# Copied from mqtt_maeve_cpp bevibe_edge/smplx_ik.py (commit 1a7d3db), the edge node's solver: the aggregator fits the
-# same model on the fused keypoints. Keep the two copies in sync. One fix not yet in the edge node: _fraction near
-# 180 degrees (see there). ik_batch.py and ik_numba.py are faster versions of KeypointIK.solve: keep them in sync too.
+# Copied from mqtt_maeve_cpp bevibe_edge/smplx_ik.py (commit 34e9fb8), the edge node's solver: the aggregator fits the
+# same model on the fused keypoints. Keep the two copies in sync. ik_batch.py and ik_numba.py are faster versions of
+# KeypointIK.solve: keep them in sync too.
 import math
 
 import numpy as np
@@ -149,17 +149,17 @@ def align(rest_primary, target_primary, rest_secondary=None, target_secondary=No
     return _rotmat(axis / s, math.atan2(s, c))
 
 
-FRACTION_PI_MARGIN = 0.1  # rad; the edge node uses 1e-3 (see _fraction)
+FRACTION_PI_MARGIN = 0.1  # rad
 
 
 def _fraction(r, f):
     """Same axis, f times the angle.
 
-    Differs from the edge node (mqtt_maeve_cpp bevibe_edge/smplx_ik.py, 1a7d3db), which uses the quaternion only
-    above pi - 1e-3 and does not normalise the axis: between ~pi - 0.1 and pi - 1e-3 the antisymmetric part of r is so
-    small that rounding errors (~1e-6, from the chain products) make the axis non-unit, the result is not a rotation,
-    and _fit_chain amplifies it over its iterations (seen on real data: rows of norm 0.75 after 20 iterations; scipy
-    hides it at the end by projecting onto a rotation, but the joint positions used inside the IK are wrong)."""
+    Near 180 degrees the antisymmetric part of r is small, so rounding errors (~1e-6, from the chain products) make the
+    axis taken from it non-unit: the result is then not a rotation, and _fit_chain amplifies it over its iterations
+    (seen on real data: rows of norm 0.75 after 20 iterations; the final scipy conversion hides it by projecting onto a
+    rotation, but the joint positions used inside the IK are wrong). Hence the quaternion path within
+    FRACTION_PI_MARGIN of pi (it was 1e-3) and the normalised axis."""
     angle = _angle(r)
     if angle < 1e-9:
         return np.eye(3)

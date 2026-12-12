@@ -405,7 +405,7 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 
 - **Uscita SMPL-X** (facoltativa, spenta di default; `bevibe_agg/smplx_fit.py`):
   - Si attiva con `smplx-model = <path>/SMPLX_NEUTRAL.npz` in `[BEVIBE]` (o `--set smplx-model=...`; offline `--smplx-model`). Il modello è sul NAS in `HUMAN_MODEL/SMPL_MODELS/`: va montato, non copiato nel repo né in immagini pubbliche.
-  - Per ogni traccia gira lo **stesso solver del nodo edge**: IK in forma chiusa e corporatura (10 betas) dalle mediane delle lunghezze delle ossa. `bevibe_agg/smplx/` è una copia di `mqtt_maeve_cpp/bevibe_edge/smplx_ik.py` e `skeleton.py` (commit 1a7d3db), da tenere allineata. L'ingresso sono i 18 giunti fusi più 8 keypoint Halpe fusi apposta (occhi, alluci, mignoli, talloni), che orientano testa e piedi. Col solo formato vecchio mancano, e testa e piedi restano in posa di riposo.
+  - Per ogni traccia gira lo **stesso solver del nodo edge**: IK in forma chiusa e corporatura (10 betas) dalle mediane delle lunghezze delle ossa. `bevibe_agg/smplx/` è una copia di `mqtt_maeve_cpp/bevibe_edge/smplx_ik.py` e `skeleton.py` (commit 34e9fb8), da tenere allineata. L'ingresso sono i 18 giunti fusi più 8 keypoint Halpe fusi apposta (occhi, alluci, mignoli, talloni), che orientano testa e piedi. Col solo formato vecchio mancano, e testa e piedi restano in posa di riposo.
   - Dove esce:
     - default: un campo `smplx` accanto a `keypoints`/`body_id` in ogni persona di `con`. Il bridge del viewer legge solo `keypoints` e `body_id`, quindi non se ne accorge;
     - con `smplx-topic = <topic>`: su un topic separato, come messaggio frame del formato v1 del nodo edge (`node: "aggregator"`, `people[].id` = `body_id`), e `con` resta identico a prima.
@@ -421,7 +421,7 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
     - con rotazioni fra ~170° e 179,94° l'asse viene dalla parte antisimmetrica senza normalizzarlo, e gli errori di arrotondamento lo rendono non unitario;
     - il risultato non è più una rotazione, e `_fit_chain` amplifica l'errore in 20 iterazioni;
     - scipy alla fine lo nasconde riproiettando, ma le posizioni intermedie (arti) sono sbagliate;
-    - qui è corretto in `ik.py`: quaternione da 0,1 rad sotto 180° e asse normalizzato. Va portato anche nel nodo edge.
+    - corretto in `ik.py` e nel nodo edge (`mqtt_maeve_cpp` 34e9fb8, branch `bevibe-edge-node`): quaternione da 0,1 rad sotto 180° e asse normalizzato. Le Jetson girano ancora la versione vecchia finché l'immagine non viene ricostruita.
   - Errore dei giunti SMPL-X (FK) rispetto ai keypoint fusi, offline, mediano:
 
     | Banco | keypoint | giunti SMPL-X |
@@ -460,7 +460,6 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 **Prossimi passi possibili:**
 - dare le posizioni delle camere da config, così `ray` funziona anche in `format=legacy`;
 - SMPL-X: un filtro sulle rotazioni (il nodo edge usa One Euro) e un fit più accurato (ottimizzazione invece della forma chiusa) se 6,7 cm non bastano;
-- portare la correzione di `_fraction` nel nodo edge (`mqtt_maeve_cpp`);
 - take multi-persona più difficili;
 - un'immagine Docker leggera (`requirements` minimi) per la produzione.
 
