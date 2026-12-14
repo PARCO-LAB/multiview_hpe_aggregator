@@ -9,6 +9,8 @@ Files may be gzipped (.gz).
     python replay.py --port 18831 --out agg.jsonl --record-topic befine/aggregated \
         befine/nx4/3d=bench/vicon/data/nx4_s0_lift_new.json befine/nx4/3d/smplx=bench/vicon/data/nx4_s0_lift_smplx.json \
         befine/nx4/3d/meta=bench/vicon/data/nx4_meta.json ...
+
+--skew befine/nx5/=3000 publishes nx5 with its timestamps 3 s ahead (an edge node with its clock off).
 """
 import argparse
 import gzip
@@ -27,7 +29,11 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--tail', type=float, default=3.0, help='seconds to keep recording after the last message')
     ap.add_argument('--speed', type=float, default=1.0)
+    ap.add_argument('--skew', action='append', default=[], metavar='PREFIX=MS',
+                    help='simulates an edge node whose clock is off: the messages of the topics starting with PREFIX '
+                         'are published at their usual time but with timestamps shifted by MS (e.g. befine/k7/=3000)')
     args = ap.parse_args()
+    skews = [(p, float(v)) for p, v in (s.rsplit('=', 1) for s in args.skew)]
 
     msgs, retained = [], []
     for pair in args.pairs:
@@ -66,6 +72,10 @@ def main():
             time.sleep(delay)
         m = dict(m)
         m.setdefault('timestamp_pub', m['timestamp'])
+        for prefix, ms in skews:
+            if topic.startswith(prefix):
+                m['timestamp'] += ms
+                m['timestamp_pub'] += ms
         pub.publish(topic, json.dumps(m), qos=0)
     time.sleep(args.tail)
     pub.loop_stop()

@@ -332,7 +332,7 @@ Cinque sequenze in più, stesse Kinect 6–10, 60 s ciascuna, stesso formato e s
 - Docker usa `glab` come credential helper per `registry.gitlab.com` (`glab auth configure-docker`, già fatto): `docker pull/push registry.gitlab.com/...` funzionano senza login.
 - Per Docker Hub (`parcolab`): chiedere la password o un token all'utente con l'inserimento sicuro e fare il login in un `DOCKER_CONFIG` temporaneo, poi cancellarlo.
 - **Copiare un'immagine fra registry:** `crane copy` (in `~/.local/bin`) non usa il disco locale. Il caricamento da parco06 verso GitLab però è instabile, e i layer grandi (>1 GB) in un solo PATCH falliscono (token scaduto o TLS chiuso). In quel caso usare `deploy/chunked_push.py <sorgente> <registry.gitlab.com/...:tag>`: carica a pezzi da 64 MB, rinnova il token a ogni pezzo e riprende dopo gli errori.
-- L'immagine dell'aggregatore di produzione è **x86** (gira sul cluster Kubernetes di ICE, non sulle Jetson). I Dockerfile sono `Dockerfile.ice.x86`, `Dockerfile.x86` e `Dockerfile.arm`. Prima di costruire un'immagine controlla i valori di `ENABLE_PATCH_FOR_ICE` e di `GlobalOption.py` (sezione 4).
+- L'immagine dell'aggregatore di produzione è **x86** (gira sul cluster Kubernetes di ICE, non sulle Jetson). I Dockerfile sono `Dockerfile.ice.x86`, `Dockerfile.x86` e `Dockerfile.arm` per l'aggregatore vecchio, e `Dockerfile.bevibe` per quello nuovo (sezione 8.1, immagine `v8`). Prima di costruire un'immagine controlla i valori di `ENABLE_PATCH_FOR_ICE` e di `GlobalOption.py` (sezione 4).
 - Spazio disco su parco06: le immagini dell'aggregatore pesano ~9 GB; cancellale dopo i test.
 
 ### Deploy
@@ -383,13 +383,19 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
 - **Banchi:**
   - `AGGREGATOR=bevibe bench/run.sh ...` lo fa girare live. I flussi `smplx`/`meta` vanno passati come coppie in più (sezione 6.1).
   - `bench/sweep.py` confronta molte configurazioni offline e in parallelo: `.venv/bin/python bench/sweep.py 'nome:fusion.method=median,track.filter=ema' ... [--bench vicon 'panoptic*']`, oppure `--grid methods` / `--grid panoptic`. `smplx=1` aggiunge il fit SMPL-X e ne valuta i giunti (riga `SMPL-X joints`).
-- **Live a tre processi** (`processes = true`, default; `false` = tutto in un processo):
+- **Live a uno o tre processi** (`processes`: `auto` default = tre se ci sono almeno 2 CPU, limite del container compreso, altrimenti uno; `true`; `false`). Il pod ICE ha 1 CPU, quindi lì gira in un processo: a parità di lavoro costa meno CPU in totale, perché non passa dati fra processi. Con 1 CPU e tre processi, a 21 persone il core si satura e la coda fra decoder e aggregatore cresce senza che scatti il recupero (i frame restano nel buffer del processo che li manda); in un processo invece regge. I tre stadi:
   - **decoder:** MQTT, JSON e `InputDecoder`. Dai messaggi `smplx` taglia prima del parse i campi che non servono (pose, forma, 55 giunti: 3/4 dei numeri), con fallback al parse completo;
   - **aggregatore:** associazione, fusione e tracce;
   - **output:** fit SMPL-X, JSON e pubblicazione.
   - I dati fra i processi sono array numpy (`Frame`, `Step` in `pipeline.py`), quindi l'output è identico all'offline, SMPL-X compreso (verificato in live con 1 e 3 processi).
   - **In ritardo:** se a uno stadio aspettano più di `max-backlog` elementi (default 60), tiene solo l'ultimo per camera, così la latenza resta limitata. Se all'output aspettano più di `smplx-max-backlog` passi (default 3), quel passo esce senza `smplx`.
   - **Arresto:** i figli escono se il padre muore (anche `kill -9`) e il padre li ferma su SIGTERM/SIGINT. Senza questo, un decoder orfano restava connesso al broker con lo stesso client id e buttava fuori quello nuovo (visto al banco).
+  - **Broker non raggiungibile:** la connessione MQTT è asincrona e riprova da sola (1–30 s), anche all'avvio.
+- **Orologi delle camere** (`bevibe_agg/clock.py`, solo live; `clock-align = true` default, `clock-tolerance-ms = 25`):
+  - l'aggregatore lavora sui timestamp dei messaggi, quindi gli orologi delle Jetson devono essere allineati (il README del nodo edge chiede Chrony). La v6 di produzione invece prende l'ultimo messaggio di ogni camera qualunque sia il timestamp, quindi un orologio sbagliato lì non si nota;
+  - per ogni camera stima il ritardo minimo (arrivo − timestamp) sugli ultimi 10 s; la camera che si discosta dalla mediana delle camere di più di 25 ms viene riportata sull'orologio comune. Le camere sincronizzate non vengono mai toccate, quindi live e offline restano identici; le correzioni finiscono nel log come `camera clocks off`;
+  - se tutte le camere tornano indietro di più di `assoc.reset_ms` (2 s) rispetto all'ultimo passo, l'aggregatore riparte da zero invece di aspettare il vecchio orologio;
+  - **verificato** (immagine v8, haggling, 1 CPU, Kafka): con k7 avanti di 3 s e k9 indietro di 0,4 s (`replay.py --skew`) il risultato è identico a quello con orologi giusti (DetRe 97%, 0 ID switch, 3,6 cm); con `clock-align=false` non esce nessuna persona.
 - **Costo per stadio** (CPU per 60 s di dati, ognuno su un core; banchi `bench/stress.py`: ultimatum1 replicato 3 e 5 volte, a 12 m di distanza):
 
   | Persone | decoder | aggregatore | output con SMPL-X |
@@ -457,11 +463,35 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
   - `robust`/`legacy` senza `meta` fanno 0,1–0,4 cm peggio di `ray`.
   - Gli altri parametri (gate, cluster, merge, torso, min-conf, filtri) cambiano al massimo ±0,1 cm.
 
+**Immagine di produzione `befine-aggregator:v8`** (`Dockerfile.bevibe`, 13-12-2026):
+- **Plug and play:** sostituisce la v6 cambiando **solo il tag** in `80_befine_aggregator.yml`. Stessa ConfigMap (`/mnt/nas/config.ini`), stessi topic in ingresso (`befine/jetsonzedXX` + `/3d`, e `/3d/smplx`, `/3d/meta` se le Jetson hanno `format=both`), stessa uscita Kafka `opera_data_human_pose_aggregator` nel formato `con`. Nessun `command` nel manifest: parte con il CMD dell'immagine `python3 bevibe_aggregator.py --config /mnt/nas/config.ini --log INFO`.
+- **Contenuto:** `python:3.10-slim` con le versioni esatte dei banchi (`deploy/requirements-bevibe.lock`), solo `bevibe_aggregator.py` e `bevibe_agg/` (`Dockerfile.bevibe.dockerignore`), 575 MB contro i ~9 GB della v6.
+  - Il solver numba è compilato al build con `NUMBA_CPU_NAME=generic`, così la cache vale su qualsiasi nodo x86 (stessa velocità, 0,14 ms per persona).
+  - Un thread per processo (`OMP_NUM_THREADS=1` …): il pod ha 1 CPU.
+  - Contiene `SMPLX_NEUTRAL.npz` in `/opt/smplx/` (licenza solo ricerca: il registry `befine-images` è privato, va bene; mai in un registry pubblico, per quello c'è `--target base` senza modello).
+- **SMPL-X** resta spento con la ConfigMap attuale. Per accenderlo basta aggiungere alla ConfigMap `[BEVIBE]` con `smplx-model = /opt/smplx/SMPLX_NEUTRAL.npz`; testa e piedi orientati servono le Jetson in `format=both`.
+- **Build** (il modello da un contesto a parte, mai dal repo):
+  ```bash
+  S=$(mktemp -d); cp ~/nas/HUMAN_MODEL/SMPL_MODELS/SMPLX_NEUTRAL.npz $S/
+  docker build -f Dockerfile.bevibe --build-context smplx=$S \
+      -t registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/befine-aggregator:v8 .
+  ```
+- **Test come sul cluster:** `IMAGE=<immagine> AGGREGATOR=bevibe bench/run.sh ...` (o `bench/panoptic_all.sh`) avvia l'immagine con il suo CMD, la config su `/mnt/nas/config.ini` e i limiti del pod (1 CPU, 2000 MiB). Risultati con SMPL-X acceso, 13-12-2026:
+
+  | Banco | DetRe | IDsw | errore | SMPL-X | CPU (1 core) |
+  |---|---|---|---|---|---|
+  | 6 sequenze Panoptic (2–7 persone) | 97–99% | 0–2 | 3,2–4,9 cm | tutti i passi | 15–48% |
+  | ×3 (21 persone), un processo | 99% | 2 | 6,1 cm | 1 passo saltato | ~100% |
+
+  Memoria massima 235 MiB su 2000. Oltre ~20 persone con SMPL-X serve alzare il limite CPU del pod (con 3 CPU passa da solo a tre processi).
+- **Kafka:** provato con un Kafka locale SASL_PLAINTEXT + SCRAM-SHA-512 e una config nello stesso formato della ConfigMap (password fra virgolette, con `#` e `?`): stessi messaggi e stessi punteggi che via MQTT.
+- **Deploy** (da concordare con l'utente, come sempre): push dell'immagine nel registry, poi MR su `ice-configuration` che cambia `befine-aggregator:v6` → `v8` in `80_befine_aggregator.yml`. Per tornare indietro basta rimettere `v6`. Il `clientid` della ConfigMap è lo stesso, quindi v6 e v8 non devono girare insieme.
+
 **Prossimi passi possibili:**
 - dare le posizioni delle camere da config, così `ray` funziona anche in `format=legacy`;
 - SMPL-X: un filtro sulle rotazioni (il nodo edge usa One Euro) e un fit più accurato (ottimizzazione invece della forma chiusa) se 6,7 cm non bastano;
 - take multi-persona più difficili;
-- un'immagine Docker leggera (`requirements` minimi) per la produzione.
+- se le Jetson hanno orologi sballati, sistemarli con Chrony (sezione Time synchronization del README del nodo edge) invece di contare sulla correzione.
 
 ---
 

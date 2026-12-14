@@ -58,9 +58,12 @@ class Pipeline:
     def topics(self) -> List[str]:
         return self.decoder.topics()
 
-    def feed(self, topic: str, msg, smplx: bool = True) -> Optional[dict]:
-        """One input message; returns the output message when a step is due."""
+    def feed(self, topic: str, msg, smplx: bool = True, clock=None, arrival_ms: Optional[float] = None) -> Optional[dict]:
+        """One input message; returns the output message when a step is due. `clock` (clock.ClockAlign, live only)
+        realigns the camera clocks from the arrival time `arrival_ms`."""
         frame = self.decoder.feed(topic, msg)
+        if frame is not None and clock is not None:
+            frame = clock.apply(frame, arrival_ms)
         if frame is None:
             if topic.endswith('/meta'):
                 self.agg.centers = self.decoder.centers()

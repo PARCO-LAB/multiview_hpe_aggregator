@@ -1,0 +1,32 @@
+# New aggregator (bevibe_aggregator.py + bevibe_agg/), x86, drop-in for befine-aggregator:v6 on the ICE cluster:
+# same ConfigMap (/mnt/nas/config.ini), same input topics (befine/jetsonzedXX/3d, plus /3d/smplx and /3d/meta when
+# the edge nodes run format=both), same Kafka output. Only the image tag changes in 80_befine_aggregator.yml.
+#
+#   ice (default target): with SMPLX_NEUTRAL.npz in /opt/smplx (licensed, research only: private registries only).
+#     The model comes from a separate build context, never from the repo:
+#       docker build -f Dockerfile.bevibe --build-context smplx=<dir with SMPLX_NEUTRAL.npz> -t <image> .
+#     SMPL-X output stays off until the config has [BEVIBE] smplx-model = /opt/smplx/SMPLX_NEUTRAL.npz.
+#   base: without the model (--target base), can be published anywhere.
+ARG BASE_IMAGE=python:3.10-slim
+FROM ${BASE_IMAGE} AS base
+
+# One thread per process: the pod has 1 CPU and the aggregator already runs three processes; BLAS threads sized on
+# the node's cores would only fight for it. NUMBA_CPU_NAME=generic: the compiled SMPL-X solver cached at build time
+# is valid on any x86-64 node (otherwise numba recompiles it, ~30 s, on a node with another CPU model).
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1 \
+    NUMBA_CPU_NAME=generic NUMBA_CACHE_DIR=/opt/numba-cache
+
+WORKDIR /aggregator
+COPY deploy/requirements-bevibe.lock .
+RUN pip install --no-cache-dir -r requirements-bevibe.lock
+
+COPY bevibe_aggregator.py .
+COPY bevibe_agg bevibe_agg
+# compile the numba solver into the image (no model needed); writable so that any user id can run it
+RUN python -m bevibe_agg.smplx.ik_numba && chmod -R a+rwX /opt/numba-cache
+
+CMD ["python3", "bevibe_aggregator.py", "--config", "/mnt/nas/config.ini", "--log", "INFO"]
+
+FROM base AS ice
+COPY --from=smplx SMPLX_NEUTRAL.npz /opt/smplx/SMPLX_NEUTRAL.npz

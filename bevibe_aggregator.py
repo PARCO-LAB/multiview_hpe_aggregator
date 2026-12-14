@@ -17,10 +17,14 @@ broker, topic, auth, protocol, sasl_mechanism). An optional [BEVIBE] section hol
   smplx-joints = 55      # SMPL-X joints per person in the SMPL-X output (0 = none, 22 = body, 55 = all)
   smplx-max-backlog = 3  # skip the SMPL-X fit of a step when more steps than this wait for the output stage (the
                          # keypoints never wait for SMPL-X)
-  processes = true       # three processes on three cores: decoder (MQTT in, JSON) -> aggregator (association,
-                         # fusion, tracks) -> output (SMPL-X fit, JSON, publish). false = all in one process.
+  processes = auto       # true: three processes on three cores, decoder (MQTT in, JSON) -> aggregator (association,
+                         # fusion, tracks) -> output (SMPL-X fit, JSON, publish); false: all in one process, which
+                         # costs less CPU in total (no data passed between processes). auto: three processes when
+                         # at least 2 CPUs are available (container CPU limit included), else one (the ICE pod has 1).
   max-backlog = 60       # when more inputs than this are waiting at a stage (we are late), keep only the latest one
                          # per camera: the aggregator only uses each camera's last frame, so latency stays bounded
+  clock-align = true     # put cameras whose clock is off by more than clock-tolerance-ms back on the common clock,
+  clock-tolerance-ms = 25  # from the arrival times (bevibe_agg/clock.py); synchronised cameras are never touched
 `--set key=value` on the command line overrides them.
 
     python3 bevibe_aggregator.py --config /mnt/nas/config.ini [--publisher kafka|mqtt|none] [--log INFO]
@@ -45,7 +49,50 @@ from bevibe_agg.smplx_fit import SmplxParams
 
 log = logging.getLogger('bevibe')
 OPTION_KEYS = ('input-suffix', 'source', 'min-conf', 'smplx-model', 'smplx-topic', 'smplx-joints',
-               'smplx-max-backlog', 'processes', 'max-backlog')
+               'smplx-max-backlog', 'processes', 'max-backlog', 'clock-align', 'clock-tolerance-ms')
+
+
+def _flag(v, default=True):
+    if v is None or str(v).strip() == '':
+        return default
+    return str(v).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def available_cpus() -> float:
+    """CPUs this process may use: the container's CPU limit (cgroup v2 cpu.max or v1 cfs quota) if any, else the
+    CPUs it is allowed to run on."""
+    n = float(len(os.sched_getaffinity(0))) if hasattr(os, 'sched_getaffinity') else float(os.cpu_count() or 1)
+    try:
+        quota, period = open('/sys/fs/cgroup/cpu.max').read().split()[:2]
+        if quota != 'max':
+            return min(n, int(quota) / int(period))
+    except (OSError, ValueError):
+        try:
+            quota = int(open('/sys/fs/cgroup/cpu/cpu.cfs_quota_us').read())
+            period = int(open('/sys/fs/cgroup/cpu/cpu.cfs_period_us').read())
+            if quota > 0:
+                return min(n, quota / period)
+        except (OSError, ValueError):
+            pass
+    return n
+
+
+def _clock(opts):
+    if not _flag(opts.get('clock-align')):
+        return None
+    from bevibe_agg.clock import ClockAlign, ClockParams
+    return ClockAlign(ClockParams(tolerance_ms=float(opts.get('clock-tolerance-ms') or 25)))
+
+
+def _report_clock(clock, shown):
+    """Logs the clock corrections when they change; returns the new ones."""
+    now = clock.describe() if clock is not None else {}
+    if set(now) != set(shown) or any(abs(now[c] - shown[c]) > 50 for c in now):
+        if now:
+            log.warning('camera clocks off, timestamps shifted by (ms): %s', now)
+        elif shown:
+            log.info('camera clocks back in sync')
+    return now
 
 
 def _unquote(s):
@@ -144,13 +191,20 @@ def _start_mqtt(sub, topics, inbox):
 
     def on_message(c, userdata, msg):
         try:
-            inbox.put_nowait((msg.topic, msg.payload))
+            inbox.put_nowait((msg.topic, msg.payload, time.time() * 1000.0))
         except queue.Full:
             log.warning('input queue full, dropping a message')
 
+    def on_disconnect(c, userdata, rc):
+        if rc:
+            log.warning('disconnected from %s (rc=%s), reconnecting', sub['broker-ip'], rc)
+
     client.on_connect = on_connect
     client.on_message = on_message
-    client.connect(sub['broker-ip'], int(sub.get('port', 1883) or 1883))
+    client.on_disconnect = on_disconnect
+    client.reconnect_delay_set(1, 30)
+    # asynchronous: retries until the broker is reachable (e.g. the pod starts before the broker or its DNS name)
+    client.connect_async(sub['broker-ip'], int(sub.get('port', 1883) or 1883))
     client.loop_start()
     return client
 
@@ -162,13 +216,15 @@ def _watch_parent():
     return lambda: os.getppid() != parent
 
 
-def _decoder_main(sub, bases, suffix, source, min_conf, out_q, max_backlog, log_level):
+def _decoder_main(sub, bases, suffix, source, min_conf, out_q, max_backlog, log_level, opts):
     """Decoder process: MQTT in, JSON parsing and InputDecoder, decoded frames out (('frame', Frame), ('centers',
     {camera: position})). Parsing the edge messages is the largest cost after the aggregator itself (~20% of a core
     with 35 people: each smplx message also carries pose, shape and 55 joints per person)."""
     logging.basicConfig(level=log_level, format='[%(asctime)s] %(name)s-decoder %(levelname)s: %(message)s')
     from bevibe_agg.inputs import InputDecoder
     dec = InputDecoder(bases, suffix, source, min_conf)
+    clock = _clock(opts)
+    shown = {}
     inbox = queue.Queue(maxsize=20000)
     _start_mqtt(sub, dec.topics(), inbox)
     orphan = _watch_parent()
@@ -185,9 +241,11 @@ def _decoder_main(sub, bases, suffix, source, min_conf, out_q, max_backlog, log_
             items, dropped = _drain(inbox, first, max_backlog, _raw_key)
             n_in += len(items) + dropped
             n_drop += dropped
-            for topic, payload in items:
+            for topic, payload, arrival in items:
                 try:
                     f = dec.feed(topic, payload)
+                    if f is not None and clock is not None:
+                        f = clock.apply(f, arrival)
                 except Exception:
                     log.exception('message on %s skipped', topic)
                     continue
@@ -195,6 +253,7 @@ def _decoder_main(sub, bases, suffix, source, min_conf, out_q, max_backlog, log_
                     out_q.put(('frame', f))
                 elif topic.endswith('/meta'):
                     out_q.put(('centers', dec.centers()))
+        shown = _report_clock(clock, shown)
         if time.time() - t_report > 10:
             log.info('in %d msgs, late-dropped %d, queue %d', n_in, n_drop, inbox.qsize())
             t_report = time.time()
@@ -282,7 +341,10 @@ def main():
     smplx_joints = int(opts.get('smplx-joints', 55) or 0)
     smplx_backlog = int(opts.get('smplx-max-backlog', 3) or 0)
     max_backlog = int(opts.get('max-backlog', 60) or 0)
-    parallel = str(opts.get('processes', 'true')).strip().lower() in ('1', 'true', 'yes', 'on')
+    procs_opt = str(opts.get('processes') or 'auto').strip().lower()
+    cpus = available_cpus()
+    parallel = cpus >= 2 if procs_opt == 'auto' else _flag(procs_opt)
+    log.info('%.1f CPUs available: %s', cpus, 'three processes' if parallel else 'one process')
     pub_kind = args.publisher or pub.get('communicator') or 'none'
     bases = json.loads(sub['topic'])
     if smplx_model:
@@ -291,13 +353,13 @@ def main():
 
     if not parallel:
         return _single_process(bases, params, suffix, source, min_conf, smplx_model, smplx_joints, smplx_topic,
-                               smplx_backlog, max_backlog, sub, pub_kind, pub)
+                               smplx_backlog, max_backlog, sub, pub_kind, pub, opts)
 
     pipe = Pipeline(bases, params, suffix, source, min_conf, output=False)
     ctx = mp.get_context('spawn')
     frames, steps = ctx.Queue(), ctx.Queue()
     procs = [ctx.Process(target=_decoder_main, name='bevibe-decoder', daemon=True,
-                         args=(sub, bases, suffix, source, min_conf, frames, max_backlog, level)),
+                         args=(sub, bases, suffix, source, min_conf, frames, max_backlog, level, opts)),
              ctx.Process(target=_output_main, name='bevibe-output', daemon=True,
                          args=(pub_kind, pub, smplx_model, smplx_joints, smplx_topic, steps, smplx_backlog,
                                max_backlog, level))]
@@ -348,9 +410,11 @@ def main():
 
 
 def _single_process(bases, params, suffix, source, min_conf, smplx_model, smplx_joints, smplx_topic, smplx_backlog,
-                    max_backlog, sub, pub_kind, pub):
+                    max_backlog, sub, pub_kind, pub, opts):
     pipe = Pipeline(bases, params, suffix, source, min_conf, smplx_model=smplx_model,
                     smplx_params=SmplxParams(joints=smplx_joints))
+    clock = _clock(opts)
+    shown = {}
     publisher = _publisher(pub_kind, pub)
     inbox = queue.Queue(maxsize=20000)
     _start_mqtt(sub, pipe.topics(), inbox)
@@ -359,12 +423,12 @@ def _single_process(bases, params, suffix, source, min_conf, smplx_model, smplx_
     while True:
         items, dropped = _drain(inbox, inbox.get(), max_backlog, _raw_key)
         n_drop += dropped
-        for topic, payload in items:
+        for topic, payload, arrival in items:
             n_in += 1
             # messages, not steps, wait here: ~10 per step with 5 cameras
             fit = bool(smplx_model) and inbox.qsize() <= 10 * smplx_backlog
             try:
-                out = pipe.feed(topic, payload, smplx=fit)
+                out = pipe.feed(topic, payload, smplx=fit, clock=clock, arrival_ms=arrival)
             except Exception:
                 log.exception('message on %s skipped', topic)
                 continue
@@ -372,6 +436,7 @@ def _single_process(bases, params, suffix, source, min_conf, smplx_model, smplx_
                 n_out += 1
                 n_skip += int(bool(smplx_model) and not fit)
                 _publish(publisher, out, n_out, smplx_model, smplx_topic)
+        shown = _report_clock(clock, shown)
         if time.time() - t_report > 10:
             log.info('in %d msgs, out %d msgs, queue %d, late-dropped %d, tracks %d%s', n_in, n_out, inbox.qsize(),
                      n_drop, len(pipe.agg.tracks), ', SMPL-X skipped %d steps' % n_skip if smplx_model else '')

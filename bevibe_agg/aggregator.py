@@ -41,6 +41,7 @@ class AssocParams:
     time_align: bool = True
     fix_mirror: bool = True     # swap left/right of a view if that matches the track much better
     consume: bool = False       # use each camera frame in one step only
+    reset_ms: float = 2000.0    # the clock went back by more than this (camera clocks reset or realigned): start over
 
 
 @dataclass
@@ -85,9 +86,17 @@ class Aggregator:
         Track.reset_ids()
 
     def add_frame(self, frame: Frame) -> None:
+        reset = self.p.assoc.reset_ms
         old = self.frames.get(frame.cam)
-        if old is None or frame.t >= old.t:
+        if old is None or frame.t >= old.t or old.t - frame.t > reset:
             self.frames[frame.cam] = frame
+        if max(f.t for f in self.frames.values()) < self.last_step - reset:
+            # every camera is now well behind the last step: the clocks went back (live: an edge node's clock was
+            # reset, or clock.py realigned the cameras). Tracks and step time would wait for the old clock: drop them.
+            self.frames = {c: f for c, f in self.frames.items() if f.t >= frame.t - reset}
+            self.tracks = []
+            self.used = {}
+            self.last_step = -np.inf
 
     def due(self, t: float) -> bool:
         return t >= self.last_step + self.p.assoc.period_ms

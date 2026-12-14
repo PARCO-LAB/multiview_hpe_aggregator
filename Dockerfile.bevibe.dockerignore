@@ -1,0 +1,5 @@
+*
+!bevibe_aggregator.py
+!bevibe_agg/**
+!deploy/requirements-bevibe.lock
+**/__pycache__

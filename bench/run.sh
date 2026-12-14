@@ -22,7 +22,8 @@
 #      AGGREGATOR=cometh|standard (default: the revision's own default, cometh since 2024 as in production; the 2023
 #        code, REV=117e047, has no --aggregator flag and no ENABLE_PATCH_FOR_ICE: run it with RAW3D=0 and
 #        CONVERT=false to skip the 2.5D), AGG_ARGS=extra multip_aggregator args.
-#      IMAGE=<docker image> runs a published aggregator image instead (its own flag value applies).
+#      IMAGE=<docker image> runs a published aggregator image instead (its own flag value applies); with
+#        AGGREGATOR=bevibe, an image of Dockerfile.bevibe, started as on the cluster (own CMD, 1 CPU, 2000 MiB).
 # Output: bench/out/<bench>/<label>_agg.jsonl (+ logs). Score it with mqtt_maeve_cpp/tool/eval_aggregator.py (Vicon,
 # one person) or mqtt_maeve_cpp/tool/eval_multi.py (Panoptic, several people).
 set -euo pipefail
@@ -107,6 +108,13 @@ if [ -z "${IMAGE:-}" ]; then
             ${AGGREGATOR:+--aggregator "$AGGREGATOR"} ${AGG_ARGS:-}) > "$OUT/${LABEL}_aggregator.log" 2>&1 &
     fi
     PIDS+=($!)
+elif [ "${AGGREGATOR:-}" = bevibe ]; then
+    # new aggregator image (Dockerfile.bevibe): started like the ICE cluster does, i.e. with the image's own CMD, the
+    # config on /mnt/nas/config.ini and the pod limits of 80_befine_aggregator.yml (1 CPU, 2000 MiB);
+    # AGG_ARGS (e.g. "--set smplx-model=/opt/smplx/SMPLX_NEUTRAL.npz") are appended to that CMD
+    docker run -d --rm --name bench-agg --network host --cpus 1 --memory 2000m \
+        -v "$CFG/aggregator.ini:/mnt/nas/config.ini:ro" "$IMAGE" \
+        ${AGG_ARGS:+python3 bevibe_aggregator.py --config /mnt/nas/config.ini --log INFO $AGG_ARGS} >/dev/null
 else
     docker run -d --rm --name bench-agg --network host -v "$CFG/aggregator.ini:/mnt/nas/config.ini:ro" "$IMAGE" \
         python3 multip_aggregator.py --config /mnt/nas/config.ini --subscriber mqtt --log ERROR ${AGG_ARGS:-} >/dev/null
