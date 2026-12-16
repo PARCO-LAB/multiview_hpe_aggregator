@@ -16,8 +16,8 @@ Scritto l'11-12-2026, alla fine della sessione che ha messo in produzione il nuo
 | **Nodo edge v2 (Python)** | `/home/emartini/mqtt_maeve_cpp`, branch `bevibe-edge-node` | Remoti: `origin` = GitHub `PARCO-LAB/mqtt_maeve_cpp` (ssh), `ice` = mirror GitLab `ice_laboratory/ice-equipment/opera4.0/befine/mqtt_maeve_cpp`. I tag git `v6`/`v7` = codice delle immagini `befine-edge:v6`/`v7`. Ha un suo `CLAUDE.md`: leggilo. |
 | **Viewer** `befine-viewer` | `/home/emartini/befine-viewer`, branch `bevibe-viewer` | GitHub `PARCO-LAB/befine-viewer` (+ mirror GitLab identico). Pagina web 3D che mostra le camere (dal republisher) e l'uscita Kafka di questo aggregatore. Contesto nel suo `ISTRUCTIONS.md`. |
 | Manifest Kubernetes di produzione | GitLab `ice_laboratory/ice-software/data-collection-architecture/ice-configuration` | `jetson_cluster/01_befine_edge.yml`, `jetson_cluster/02_befine_republisher.yml`, `80_befine_aggregator.yml`. `master` è protetto (serve un Maintainer): si lavora con merge request. **Il repo contiene credenziali in chiaro: non copiarle mai altrove.** |
-| Registry immagini di produzione | `registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/` | `befine-edge` (v1…v7, `republisher-25d`; v7 = v6 + fix di `smplx_ik._fraction` vicino a 180°, commit `34e9fb8`, fatta il 12-12-2026 con `crane append` di un solo livello su v6), `befine-aggregator` (v1…v8, `befine-republisher-25d`; v8 = nuovo aggregatore `bevibe_agg`, commit `dee18b1`, caricata il 14-12-2026, non ancora in produzione), `befine-viewer`. |
-| Docker Hub del laboratorio | `parcolab/images` (privato) | Nuovo nodo = `maeve-mqtt-befine2.0`, vecchio = `maeve-mqtt-befine1.0`. Aggregatore: `maeve-mqtt-befine-aggregator-ice1.0-x86` (vecchio), `maeve-mqtt-befine-aggregator-ice2.0-x86` (= `befine-aggregator:v8`, con il modello SMPL-X: solo perché il repo è privato). Password: chiederla all'utente con l'inserimento sicuro, mai salvarla. |
+| Registry immagini di produzione | `registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/` | `befine-edge` (v1…v7, `republisher-25d`; v7 = v6 + fix di `smplx_ik._fraction` vicino a 180°, commit `34e9fb8`, fatta il 12-12-2026 con `crane append` di un solo livello su v6), `befine-aggregator` (v1…v9, `befine-republisher-25d`; v8 = nuovo aggregatore `bevibe_agg`, commit `dee18b1`, caricata il 14-12-2026; v9 = fit scheletrico, commit `5930ac0`, digest `sha256:e14acb5792dabe488baacd68fa75dfce47d88dcdff3e02eacf414336d3394c94`, caricata il 16-12-2026, non ancora in produzione), `befine-viewer`. |
+| Docker Hub del laboratorio | `parcolab/images` (privato) | Nuovo nodo = `maeve-mqtt-befine2.0`, vecchio = `maeve-mqtt-befine1.0`. Aggregatore: `maeve-mqtt-befine-aggregator-ice1.0-x86` (vecchio), `maeve-mqtt-befine-aggregator-ice2.0-x86` (= v8), `maeve-mqtt-befine-aggregator-ice2.1-x86` (= v9, digest `sha256:e81ef3b0774dc8ed4e24c52433d80d28f592bd5124e0b6e002d28a7b79cb2849`; privato, contiene il modello SMPL-X e i prior). Password: chiederla all'utente con l'inserimento sicuro, mai salvarla. |
 | Dataset Vicon BeFine | NAS montato in `~/nas` (`//parconas.di.univr.it/MAEVE`), cartella `~/nas/BEFINE/validation_04_02_2022/` | Sezione 6. |
 
 L'utente GitLab è `DoctorMartins9` con ruolo **Developer** sul gruppo `ice_laboratory`: può pushare branch e immagini, non può pushare su branch protetti.
@@ -332,7 +332,7 @@ Cinque sequenze in più, stesse Kinect 6–10, 60 s ciascuna, stesso formato e s
 - Docker usa `glab` come credential helper per `registry.gitlab.com` (`glab auth configure-docker`, già fatto): `docker pull/push registry.gitlab.com/...` funzionano senza login.
 - Per Docker Hub (`parcolab`): chiedere la password o un token all'utente con l'inserimento sicuro e fare il login in un `DOCKER_CONFIG` temporaneo, poi cancellarlo.
 - **Copiare un'immagine fra registry:** `crane copy` (in `~/.local/bin`) non usa il disco locale. Il caricamento da parco06 verso GitLab però è instabile, e i layer grandi (>1 GB) in un solo PATCH falliscono (token scaduto o TLS chiuso). In quel caso usare `deploy/chunked_push.py <sorgente> <registry.gitlab.com/...:tag>`: carica a pezzi da 64 MB, rinnova il token a ogni pezzo e riprende dopo gli errori.
-- L'immagine dell'aggregatore di produzione è **x86** (gira sul cluster Kubernetes di ICE, non sulle Jetson). I Dockerfile sono `Dockerfile.ice.x86`, `Dockerfile.x86` e `Dockerfile.arm` per l'aggregatore vecchio, e `Dockerfile.bevibe` per quello nuovo (sezione 8.1, immagine `v8`). Prima di costruire un'immagine controlla i valori di `ENABLE_PATCH_FOR_ICE` e di `GlobalOption.py` (sezione 4).
+- L'immagine dell'aggregatore di produzione è **x86** (gira sul cluster Kubernetes di ICE, non sulle Jetson). I Dockerfile sono `Dockerfile.ice.x86`, `Dockerfile.x86` e `Dockerfile.arm` per l'aggregatore vecchio, e `Dockerfile.bevibe` per quello nuovo (sezione 8.2, immagine `v9`). Prima di costruire un'immagine controlla i valori di `ENABLE_PATCH_FOR_ICE` e di `GlobalOption.py` (sezione 4).
 - Spazio disco su parco06: le immagini dell'aggregatore pesano ~9 GB; cancellale dopo i test.
 
 ### Deploy
@@ -486,6 +486,29 @@ Scritto da zero, solo `numpy` e `scipy` (niente torch, nimblephysics o COMETH). 
   Memoria massima 235 MiB su 2000. Oltre ~20 persone con SMPL-X serve alzare il limite CPU del pod (con 3 CPU passa da solo a tre processi).
 - **Kafka:** provato con un Kafka locale SASL_PLAINTEXT + SCRAM-SHA-512 e una config nello stesso formato della ConfigMap (password fra virgolette, con `#` e `?`): stessi messaggi e stessi punteggi che via MQTT.
 - **Deploy** (da concordare con l'utente, come sempre): push dell'immagine nel registry, poi MR su `ice-configuration` che cambia `befine-aggregator:v6` → `v8` in `80_befine_aggregator.yml`. Per tornare indietro basta rimettere `v6`. Il `clientid` della ConfigMap è lo stesso, quindi v6 e v8 non devono girare insieme.
+
+**Immagine di produzione `befine-aggregator:v9`** (`Dockerfile.bevibe`, 16-12-2026; non ancora in produzione):
+- **Versioni pubblicate:** GitLab `registry.gitlab.com/ice_laboratory/ice-software/data-collection-architecture/opera/befine-images/befine-aggregator:v9`, digest `sha256:e14acb5792dabe488baacd68fa75dfce47d88dcdff3e02eacf414336d3394c94`. Docker Hub privato `parcolab/images:maeve-mqtt-befine-aggregator-ice2.1-x86`, digest `sha256:e81ef3b0774dc8ed4e24c52433d80d28f592bd5124e0b6e002d28a7b79cb2849`; `ice2.0-x86` resta la v8.
+- **Cosa cambia dalla v8:** l'immagine include `SMPLX_NEUTRAL.npz`, `body_prior.npz` e `hand_prior.npz` in `/opt/smplx/`, e carica `/opt/bevibe/defaults.ini` tramite `BEVIBE_DEFAULTS`. I default sono quelli di `deploy/bevibe-ice.ini`: `fusion.method=body`, fit scheletrico SMPL-X, prior di posa AMASS a 16 componenti con peso 0.3, limiti di velocità BSM/COMETH (`body.prior_limits=false`), filtro Kalman sulle coordinate articolari (`q/r=30`) e dita predette dalla posa del corpo. La configurazione conserva `keypoints` e `body_id` in `con[]`; il campo `smplx` aggiuntivo non è letto dal bridge del viewer, che usa solo i primi due. La sezione `[BEVIBE]` della ConfigMap sovrascrive tutti i default: per non inviare il campo `smplx` a OPERA, impostare `smplx-model` vuoto in questa sezione.
+- **Build:** i tre file del contesto `smplx` non sono nel repo. `SMPLX_NEUTRAL.npz` viene da `~/nas/HUMAN_MODEL/SMPL_MODELS/`; i prior si generano come descritto sotto. L'immagine con i modelli va pubblicata solo su registry privati.
+  ```bash
+  docker build -f Dockerfile.bevibe \
+      --build-context smplx=<dir con SMPLX_NEUTRAL.npz, body_prior.npz, hand_prior.npz> \
+      -t <immagine> .
+  ```
+- **Fit scheletrico e prior:** i dati AMASS sono in `~/nas/dataset/AMASS` (SMPL-X neutral, stage II). `bevibe_agg/body/prior.py convert` prepara le sequenze del corpo definite in `SUBSETS` (esclude DanceDB, SFU, BMLhandball, MOYO, PosePrior, DFaust, SSM e MoSh); `train` produce il prior di posa a 16 componenti e i limiti appresi, che non sono usati con `body.prior_limits=false`. Per le mani, `hands-convert` e `hands-train` usano `HAND_SUBSETS` (GRAB, TCDHands e `MOYO_smplx_neutral`): in gran parte di AMASS le mani restano in posa rilassata. Le dita risultanti sono plausibili, ma non misurate. Esempio di rigenerazione:
+  ```bash
+  D=~/.cache/bevibe_edge
+  python -m bevibe_agg.body.prior convert --amass ~/nas/dataset/AMASS \
+      --smplx-model ~/nas/HUMAN_MODEL/SMPL_MODELS/SMPLX_NEUTRAL.npz --out "$D/body-data"
+  python -m bevibe_agg.body.prior train --data "$D/body-data" --out "$D/body_prior.npz"
+  python -m bevibe_agg.body.prior hands-convert --amass ~/nas/dataset/AMASS \
+      --smplx-model ~/nas/HUMAN_MODEL/SMPL_MODELS/SMPLX_NEUTRAL.npz --out "$D/hand-data"
+  python -m bevibe_agg.body.prior hands-train --data "$D/hand-data" --out "$D/hand_prior.npz"
+  ```
+  SMPL-X e i prior derivati sono concessi solo per ricerca: non committare né i `.npz` né i dati dei banchi o gli intermedi AMASS; conservarli in cache locale e passarli al build context.
+- **Verifica a risorse del cluster:** `IMAGE=<immagine> AGGREGATOR=bevibe bench/run.sh ...` (1 CPU, 2000 MiB). Su haggling: DetRe 97%, DetPr 99%, 0 cambi ID, MOTA 96%, MPJPE 4,5 cm. Su `ice_demo_7cam` multi in tempo reale, con 6 camere e la 07 esclusa: coda massima 4, 0 messaggi scartati, 0 fit SMPL-X saltati e circa 88 MiB di memoria massima.
+- **Deploy:** solo con l'ok dell'utente, tramite MR su `ice-configuration` per cambiare il tag in `80_befine_aggregator.yml`. Per il rollback, ripristinare `v6` oppure `v8`. Non aggiornare il cluster direttamente.
 
 **Prossimi passi possibili:**
 - dare le posizioni delle camere da config, così `ray` funziona anche in `format=legacy`;

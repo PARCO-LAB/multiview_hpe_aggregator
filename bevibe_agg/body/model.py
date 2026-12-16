@@ -1,21 +1,20 @@
-"""Biomechanical body model for the skeleton fit (fit.py): the SMPL-X body kinematic tree with anatomical joints.
+"""Biomechanical model for the skeleton fit (fit.py), on the 22-joint SMPL-X body tree.
 
-Inspired by COMETH (PARCO-LAB/COMETH: a biomechanical skeleton fitted with a QP on the multi-view keypoints, with
-bone lengths, joint limits and velocity limits), on the SMPL-X skeleton so that the SMPL-X output comes out of the
-same solution:
+- ROOT has free rotation and translation, bone lengths follow the fitted shape, and feet and wrists are FIXED.
+  AXES joints cover the spine, neck/head, hips, knees, ankles and elbows. Their coordinates follow the OpenSim
+  CustomJoint convention:
+  R = Rot(a1, q1) Rot(a2, q2) Rot(a3, q3). Coordinate ranges come from COMETH's `bsm.osim`. Lumbar and thoracic
+  coordinates are combined and divided over spine1–3; neck/head coordinates are shared over those two joints.
+  Hips use flexion, adduction and rotation; knees use flexion; ankles use dorsiflexion and subtalar rotation;
+  elbows use flexion.
+- Clavicles and shoulders are BALL joints. Their limits constrain the child bone's direction and its twist about
+  the bone, avoiding Euler-angle singularities.
+- Speed limits follow COMETH: BSM coordinates use `QDOT_*_BOUND`, and root and shoulder speeds use COMETH's
+  corresponding limits. Coordinates frozen in COMETH receive a minimum speed; acceleration limits are
+  `ACC_FACTOR` times the speed limits. The fit also uses joint limits and capsule self-collision.
 
-- the 22 body joints of SMPL-X, bone lengths fixed by the person's shape (betas);
-- joints: root (free), ball joints (hips, ankles, collars, shoulders, spine, neck), hinges (knees, elbows), fixed
-  (feet, wrists: no keypoint measures them). The three spine joints share one rotation, as do neck and head (the
-  keypoints cannot tell them apart): 40 degrees of freedom;
-- joint limits: on the bone direction (half-spaces n . d >= c in the parent frame, d = the bone in the parent
-  frame, so they hold whatever the parametrization: no Euler singularities), on the twist about the bone, and boxes
-  on the hinge angles;
-- maximum angular velocity and acceleration per degree of freedom;
-- volumetric self-collision: capsules on the limbs, torso and head, radii from the person's mesh.
-
-SMPL-X local frames are aligned with the model axes in the rest pose (x: body left, y: up, z: forward), so the
-limits are written in those axes. Angles in degrees here, radians in the arrays.
+SMPL-X local frames are aligned with the rest-pose model axes (x: body left, y: up, z: forward). BSM ranges and
+solver angles are in radians; the collar and shoulder limits are listed in degrees and converted to radians.
 """
 from dataclasses import dataclass
 
