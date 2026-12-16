@@ -25,7 +25,9 @@ broker, topic, auth, protocol, sasl_mechanism). An optional [BEVIBE] section hol
                          # per camera: the aggregator only uses each camera's last frame, so latency stays bounded
   clock-align = true     # put cameras whose clock is off by more than clock-tolerance-ms back on the common clock,
   clock-tolerance-ms = 25  # from the arrival times (bevibe_agg/clock.py); synchronised cameras are never touched
-`--set key=value` on the command line overrides them.
+Defaults for [BEVIBE] can come from the INI named by the environment variable BEVIBE_DEFAULTS (the production image
+sets it to /opt/bevibe/defaults.ini, deploy/bevibe-ice.ini): its [BEVIBE] options apply first, the config's
+[BEVIBE] section overrides them, `--set key=value` on the command line overrides both.
 
     python3 bevibe_aggregator.py --config /mnt/nas/config.ini [--publisher kafka|mqtt|none] [--log INFO]
 """
@@ -327,7 +329,18 @@ def main():
         return 1
     sub = dict(cfg['SUBSCRIBE-COMMUNICATION'])
     pub = dict(cfg['PUBLISH-COMMUNICATION']) if cfg.has_section('PUBLISH-COMMUNICATION') else {}
-    opts = dict(cfg['BEVIBE']) if cfg.has_section('BEVIBE') else {}
+    opts = {}
+    defaults = os.environ.get('BEVIBE_DEFAULTS')
+    if defaults:
+        dcfg = configparser.ConfigParser(allow_no_value=True)
+        if not dcfg.read(defaults):
+            log.fatal('BEVIBE_DEFAULTS: %s not found', defaults)
+            return 1
+        if dcfg.has_section('BEVIBE'):
+            opts.update(dcfg['BEVIBE'])
+        log.info('defaults from %s', defaults)
+    if cfg.has_section('BEVIBE'):
+        opts.update(cfg['BEVIBE'])
     items = [(k, v) for k, v in opts.items() if k not in OPTION_KEYS] + parse_sets(args.set)
     for k, v in parse_sets(args.set):
         if k in OPTION_KEYS:
@@ -355,7 +368,7 @@ def main():
         return _single_process(bases, params, suffix, source, min_conf, smplx_model, smplx_joints, smplx_topic,
                                smplx_backlog, max_backlog, sub, pub_kind, pub, opts)
 
-    pipe = Pipeline(bases, params, suffix, source, min_conf, output=False)
+    pipe = Pipeline(bases, params, suffix, source, min_conf, output=False, body_model=smplx_model)
     ctx = mp.get_context('spawn')
     frames, steps = ctx.Queue(), ctx.Queue()
     procs = [ctx.Process(target=_decoder_main, name='bevibe-decoder', daemon=True,

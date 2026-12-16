@@ -19,9 +19,10 @@ from typing import Dict, List, Optional
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from .body.fit import BodyParams
 from .fusion import FusionParams, fuse_flat
 from .inputs import Detection, Frame
-from .joints import LR_PAIRS, N_EXTRA, N_JOINTS, TORSO
+from .joints import J as JI, LR_PAIRS, MIDPOINTS, N_EXTRA, N_JOINTS, TORSO
 from .tracker import Track, TrackParams
 
 
@@ -49,6 +50,7 @@ class Params:
     assoc: AssocParams = field(default_factory=AssocParams)
     fusion: FusionParams = field(default_factory=FusionParams)
     track: TrackParams = field(default_factory=TrackParams)
+    body: BodyParams = field(default_factory=BodyParams)
 
 
 def dist_matrix(A: np.ndarray, B: np.ndarray, min_common: int, joints=None) -> np.ndarray:
@@ -76,8 +78,20 @@ def mirrored(xyz: np.ndarray) -> np.ndarray:
 
 
 class Aggregator:
-    def __init__(self, params: Params, centers: Optional[Dict[str, Optional[np.ndarray]]] = None):
+    def __init__(self, params: Params, centers: Optional[Dict[str, Optional[np.ndarray]]] = None,
+                 body_model: str = ''):
+        """`body_model`: SMPLX_NEUTRAL.npz, needed by `fusion.method = body` (body/fit.py): the views of each person
+        are fused by fitting the biomechanical skeleton; the plain fusion (`ray`) still gives the starting point."""
         self.p = params
+        self.body = None
+        self._fusion = params.fusion
+        if params.fusion.method == 'body':
+            if not body_model:
+                raise ValueError('fusion.method = body needs the SMPL-X model (smplx-model)')
+            from dataclasses import replace
+            from .body.fit import BodyFitter
+            self._fusion = replace(params.fusion, method='ray')
+            self.body = BodyFitter(body_model, params.body, params.fusion)
         self.frames: Dict[str, Frame] = {}
         self.tracks: List[Track] = []
         self.centers = centers if centers is not None else {}
@@ -144,28 +158,61 @@ class Aggregator:
         updates = list(assigned.items())
         groups = [g for g in self._cluster(leftovers) if len({d.cam for d in g}) >= a.min_views_new]
         fused = self._fuse_many([(dets, self.tracks[k]) for k, dets in updates] + [(g, None) for g in groups], T)
+        body_jobs = []   # (job index, track, is new)
         # update the tracks
-        for (k, dets), (z, n, ze) in zip(updates, fused):
+        for i, ((k, dets), (z, n, ze)) in enumerate(zip(updates, fused)):
             tr = self.tracks[k]
-            tr.update(T, z, n)
-            if ze is not None:
-                tr.update_extra(T, ze)
+            if self.body is not None:
+                body_jobs.append((i, tr, False))
+            else:
+                tr.update(T, z, n)
+                if ze is not None:
+                    tr.update_extra(T, ze)
             tr.cams = {d.cam for d in dets}
         # new tracks
-        for group, (z, n, ze) in zip(groups, fused[len(updates):]):
+        for i, (group, (z, n, ze)) in enumerate(zip(groups, fused[len(updates):])):
             if np.isfinite(z[:, 0]).sum() >= a.min_common:
                 tr = Track(T, z, n, self.p.track)
                 tr.cams = {d.cam for d in group}
                 if ze is not None:
                     tr.update_extra(T, ze)
                 self.tracks.append(tr)
+                if self.body is not None:
+                    body_jobs.append((len(updates) + i, tr, True))
+        if body_jobs:
+            self._fit_bodies(T, body_jobs, fused)
         self._merge(T)
         self.tracks = [tr for tr in self.tracks if T - tr.t_update <= a.timeout_ms]
+        if self.body is not None:
+            self.body.forget({tr.id for tr in self.tracks})
         out = []
         for tr in self.tracks:
             if tr.hits >= a.min_hits and T - tr.t_update <= a.coast_ms:
                 out.append((tr.id, tr.output(T), tr))
         return out, [f.frame_id for f in frames]
+
+    def _fit_bodies(self, T: float, body_jobs, fused) -> None:
+        """fusion.method = body: each person's views (moved to T, from _fuse_many) fitted by the skeleton."""
+        FX, FC, CEN, task = self._views
+        for i, tr, new in body_jobs:
+            z, n, ze = fused[i]
+            rows = np.flatnonzero(task == i)
+            centers = [None if np.isnan(CEN[r, 0]) else CEN[r] for r in rows]
+            f26 = np.concatenate([z, ze if ze is not None else np.full((N_EXTRA, 3), np.nan)])
+            res = self.body.fit(tr.id, T, FX[rows], FC[rows], centers, f26)
+            if res is None:
+                if not new:   # no hips yet: plain fusion, as without the body
+                    tr.update(T, z, n)
+                    if ze is not None:
+                        tr.update_extra(T, ze)
+                continue
+            kp, nv, body = res
+            xyz = kp[:N_JOINTS].copy()
+            for name, (l, r) in MIDPOINTS.items():
+                xyz[JI[name]] = 0.5 * (xyz[JI[l]] + xyz[JI[r]])
+                nv[JI[name]] = min(nv[JI[l]], nv[JI[r]])
+            tr.update_body(T, xyz, nv[:N_JOINTS], kp[N_JOINTS:], new)
+            tr.body = body
 
     def _fuse_many(self, jobs, T: float):
         """[(detections, track or None)] -> [(fused 18 joints, views per joint, fused joints.EXTRA keypoints or None)].
@@ -197,7 +244,8 @@ class Aggregator:
                 dt = np.array([(T - d.t) / 1000.0 for d in dets])
                 rows = np.flatnonzero(moving[task])
                 FX[rows] = FX[rows] + V[task[rows]] * dt[rows, None, None]
-        M, N = fuse_flat(FX, FC, CEN, task, slot, len(jobs), self.p.fusion)
+        self._views = (FX, FC, CEN, task)
+        M, N = fuse_flat(FX, FC, CEN, task, slot, len(jobs), self._fusion)
         has_ext = [any(d.ext_xyz is not None for d in ds) for ds, _ in jobs]
         return [(M[i, :N_JOINTS], N[i, :N_JOINTS], M[i, N_JOINTS:] if has_ext[i] else None) for i in range(len(jobs))]
 

@@ -150,6 +150,19 @@ class SmplxFitter:
             res[ids[i]] = person
         return res
 
+    def from_poses(self, bodies) -> Dict[int, dict]:
+        """SMPL-X persons of poses already solved by the skeleton fit (body/fit.py): [(track_id, {'rotvec' (55,3),
+        'pelvis' (3,), 'betas'})]."""
+        ids = [tid for tid, _ in bodies]
+        rotvec = np.stack([b['rotvec'] for _, b in bodies])
+        pelvis = np.stack([b['pelvis'] for _, b in bodies])
+        betas = np.stack([b['betas'] for _, b in bodies])
+        joints = None
+        if self.p.joints > 0:
+            rest0 = self.bik.rest_joints(betas)[:, 0]
+            joints = self.bik.forward(rotvec, betas, pelvis - rest0)
+        return dict(zip(ids, self._people(rotvec, pelvis, betas, joints)))
+
     def _solve_numba(self, kp, valid, betas, prev, has_prev):
         n = len(kp)
         rest = np.ascontiguousarray(self.bik.rest_joints(betas))

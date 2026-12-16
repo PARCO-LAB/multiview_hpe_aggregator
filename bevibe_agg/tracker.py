@@ -44,6 +44,7 @@ class Track:
         self.P[:, 1, 1] = 1.0
         self.cams = set()
         self._v = None
+        self.body = None                # fusion.method = body: the person's SMPL-X parameters (body/fit.py)
         # joints.EXTRA keypoints (only for the SMPL-X fit): last fused value, not filtered
         self.ext = np.full((N_EXTRA, 3), np.nan)
         self.ext_seen = np.full(N_EXTRA, -np.inf)
@@ -109,6 +110,26 @@ class Track:
         lost = (t - self.seen) > self.p.joint_hold_ms
         self.pos[lost] = np.nan
         self.vel[lost] = 0.0
+
+    def update_body(self, t: float, z: np.ndarray, n: np.ndarray, ext: np.ndarray, new: bool = False) -> None:
+        """fusion.method = body: the state is the fitted skeleton z (every joint defined); n = views per joint (a
+        joint is `seen` only when some view measured it). `new`: the track was just created from z itself."""
+        self._v = None
+        if not new:
+            dt = max((t - self.t) / 1000.0, 1e-3)
+            ok = np.isfinite(self.pos[:, 0]) & np.isfinite(z[:, 0])
+            v = np.zeros_like(z)
+            v[ok] = (z[ok] - self.pos[ok]) / dt
+            self.vel[ok] = self.p.vel_smooth * v[ok] + (1 - self.p.vel_smooth) * self.vel[ok]
+            self.vel[~ok] = 0.0
+            self.hits += 1
+        self.pos = z.copy()
+        meas = n > 0
+        self.seen[meas] = t
+        self.t = t
+        self.t_update = t
+        self.ext = ext.copy()
+        self.ext_seen[:] = t
 
     def update_extra(self, t: float, z: np.ndarray) -> None:
         meas = np.isfinite(z[:, 0])

@@ -2,10 +2,12 @@
 # same ConfigMap (/mnt/nas/config.ini), same input topics (befine/jetsonzedXX/3d, plus /3d/smplx and /3d/meta when
 # the edge nodes run format=both), same Kafka output. Only the image tag changes in 80_befine_aggregator.yml.
 #
-#   ice (default target): with SMPLX_NEUTRAL.npz in /opt/smplx (licensed, research only: private registries only).
-#     The model comes from a separate build context, never from the repo:
-#       docker build -f Dockerfile.bevibe --build-context smplx=<dir with SMPLX_NEUTRAL.npz> -t <image> .
-#     SMPL-X output stays off until the config has [BEVIBE] smplx-model = /opt/smplx/SMPLX_NEUTRAL.npz.
+#   ice (default target): with SMPLX_NEUTRAL.npz and the AMASS priors (body_prior.npz, hand_prior.npz: prior.py) in
+#     /opt/smplx (licensed, research only: private registries only). They come from a separate build context, never
+#     from the repo:
+#       docker build -f Dockerfile.bevibe --build-context smplx=<dir with the three .npz> -t <image> .
+#     Defaults: deploy/bevibe-ice.ini (skeleton fit, priors, Kalman, SMPL-X in con[].smplx); the ConfigMap's
+#     [BEVIBE] section overrides them.
 #   base: without the model (--target base), can be published anywhere.
 ARG BASE_IMAGE=python:3.10-slim
 FROM ${BASE_IMAGE} AS base
@@ -29,4 +31,9 @@ RUN python -m bevibe_agg.smplx.ik_numba && chmod -R a+rwX /opt/numba-cache
 CMD ["python3", "bevibe_aggregator.py", "--config", "/mnt/nas/config.ini", "--log", "INFO"]
 
 FROM base AS ice
-COPY --from=smplx SMPLX_NEUTRAL.npz /opt/smplx/SMPLX_NEUTRAL.npz
+COPY --from=smplx SMPLX_NEUTRAL.npz body_prior.npz hand_prior.npz /opt/smplx/
+COPY deploy/bevibe-ice.ini /opt/bevibe/defaults.ini
+ENV BEVIBE_DEFAULTS=/opt/bevibe/defaults.ini
+# compile the skeleton fit's numba solver as well (the base stage only compiles the SMPL-X IK)
+RUN python -m bevibe_agg.body.fit /opt/smplx/SMPLX_NEUTRAL.npz /opt/smplx/body_prior.npz /opt/smplx/hand_prior.npz \
+    && chmod -R a+rwX /opt/numba-cache
