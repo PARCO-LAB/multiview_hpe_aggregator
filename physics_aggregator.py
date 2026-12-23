@@ -41,15 +41,17 @@ class DynamicAggregator(Aggregator):
         # the REAL mapping is -2 index behind because conventions missing l/r eyes
         self.mapping = [i - 2 for i in self.mapping]
         
-        self.qpIK_problems = {}     # problem storage
+        self.qpIK_problems = {}     # cvxpy problems shared by the models (COMETH revisions before the compiled solver)
         self.name = -1
         log.set_level(log_lvl)
         
         self.lsa_treshold = GlobalOption.LSA_TRESHOLD
-        self.max_velocity = GlobalOption.MAXIMUM_VELOCITY # Unused!
+        self.max_velocity = GlobalOption.MAXIMUM_VELOCITY # replaces COMETH's QDOT_*_BOUND unless None
         self.timeout = GlobalOption.COMETH_TIMEOUT
-        self.smoothing = GlobalOption.SMOOTHING_FACTOR
         self.delta_time = GlobalOption.COMETH_DELTA_TIME
+
+        # Load the biomechanical model and compile the solver now, not when the first person appears
+        self._new_dynamic_skeleton(None)
 
     def _new_dynamic_skeleton(self, name):
         skeleton = DynamicSkeleton(
@@ -69,12 +71,25 @@ class DynamicAggregator(Aggregator):
             # it because estimate_scale() uses this skeleton before the first IK.
             skeleton.skeleton_from_nimble.load_from_BODY12(skeleton.s12_base)
             skeleton.keypoints_dict["Root"].pos = np.full(3, np.nan)
+        skeleton.qpIK_problems = self.qpIK_problems
+        skeleton.cameras = set()    # cameras that measured the model in the current step
+        skeleton.hits = 0           # steps with at least one measurement
+        skeleton.confirmed = False  # only confirmed models are published
+        skeleton.pose = None        # its joints (joints x 3) after the last fit, None before the first one
         return skeleton
+
+    def _add_model(self, measurement, camera):
+        self.name += 1
+        model = self._new_dynamic_skeleton(self.name)
+        model.measurements.append(measurement)
+        model.cameras.add(camera)
+        self.dynamic_skeletons.append(model)
+        return model
 
 
     # Function that fits the model to the measurements
-    def fit_model(self, s : DynamicSkeleton,dt=100):
-        log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements. (dt="+str(dt)+"ms)")
+    def fit_model(self, s : DynamicSkeleton,dt=100): # dt in seconds
+        log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements. (dt="+str(dt)+"s)")
         # Follow the average of the measurements
         average_matrix = np.nanmean(np.array(s.measurements), axis=0)
         target = average_matrix[self.mapping,:]
@@ -82,7 +97,6 @@ class DynamicAggregator(Aggregator):
         s.load_from_BODY12(self.s12)
         
         s.estimate_scale()
-        log.d(f"Height: {np.mean(s.height_history)} {np.mean(s.skeleton_from_nimble.height_history)}")
         
         # V1: remove keypoints that form a bone too long for the scale.
         # to come back to v0, just comment the following line
@@ -90,7 +104,8 @@ class DynamicAggregator(Aggregator):
         
         # move the skeleton towards the target (if there are still targets)
         if s.measurements:
-            s.filter([m[self.mapping,:] for m in s.measurements],to_predict=True,Q=self.smoothing,dt=dt)
+            s.qpIK([m[self.mapping,:] for m in s.measurements],dt=dt)
+            s.pose = s.to_numpy().reshape(-1,3)
         
 
     def _getData(self):
@@ -143,9 +158,8 @@ class DynamicAggregator(Aggregator):
             for j,kp in enumerate(skel.person):
                 if GlobalOption.ARROW_UP*kp[GlobalOption.HEIGHT_AXIS] < 0:
                     skeletons[_i].person[j] = [np.nan, np.nan, np.nan]
-            # Remove the skeleton if all mapped keypoints are nan
-            if np.all(np.isnan(np.array(skel.person)[self.mapping,:])):
-                skeletons.remove(skel)  
+        # Remove the skeletons whose mapped keypoints are all nan
+        skeletons = [skel for skel in skeletons if not np.all(np.isnan(np.array(skel.person)[self.mapping,:]))]
         
 
         # ----------------- Measurements preparation -----------------
@@ -159,70 +173,38 @@ class DynamicAggregator(Aggregator):
             sk_cameras[s.queues_s[0]].append(s)
         
         
-        # Delete old measurements
+        # Delete old measurements and the models not seen for too long
+        now = max(timestamps)
         for s in self.dynamic_skeletons:
             s.measurements = []
-            log.i(f'Timeout for model {s.name} ? {max(timestamps)-s.timestamp} > { min(len(s.height_history)*self.delta_time,self.timeout)}')
-            if max(timestamps)-s.timestamp > min(len(s.height_history)*self.delta_time,self.timeout):
-                # print("TIMEOUT:",len(s.height_history)*100,max(timestamps)-s.timestamp )
-                self.dynamic_skeletons.remove(s)
-                
-        
-        
+            s.cameras = set()
+        self.dynamic_skeletons = [s for s in self.dynamic_skeletons
+                                  if now - s.timestamp <= min(s.hits*self.delta_time, self.timeout)]
+
         # ----------------- Skeleton-measurements assignment -----------------
         # Hungarian for each camera
         start = time.time()
-        for cam in sk_cameras.keys():    
-            sk = sk_cameras[cam]
-            log.d(f"Aggregating {len(sk)} measurements from camera {cam} on {len(self.dynamic_skeletons)} models")
-            # define weight matrix
-            size = max(len(sk),len(self.dynamic_skeletons))
-            W = np.full((size,size),np.nan)
-            # double for cicle for filling weights
-            for i in range(len(sk)):
-                for j in range(len(self.dynamic_skeletons)):
-                    # Each row is the past skeleton, each column is the new measurement
-                    W[j,i] = self.calculate_hungarian_weight(sk[i],self.dynamic_skeletons[j])
-            
-            # Place maximum weight to all fake matrices
-            W = np.nan_to_num(W,nan = self.lsa_treshold+1 ) # if np.all(np.isnan(W)) else np.nanmax(W) 
-            row_ind, col_ind = linear_sum_assignment(W) 
-            
-            # Assign the measurements to the models that minimize the cost
-            for i,j in zip(row_ind,col_ind):
-                
-                # If it's not a good match
-                if W[i,j] > self.lsa_treshold:
-                    # if j is fake measurement, while i is right -> no measure detected for skeleton i                    
-                    if j >= len(sk):
-                        log.d("No valid measurement detected for model " + str(i))
-                
-                    # if i is fake model, while j is existing measurement -> create a new model and assign it
-                    elif i >= len(self.dynamic_skeletons):
-                        log.d("No valid model for measurement " + str(j))
-                        new_skeleton = self._new_dynamic_skeleton(self.name+1)
-                        self.name +=1
-                        new_skeleton.measurements.append(sk[j].person)
-                        new_skeleton.qpIK_problems = self.qpIK_problems
-                        self.dynamic_skeletons.append(new_skeleton)
-                        sk[j].queues[0] = self.dynamic_skeletons[i].name
+        for cam, sk in sk_cameras.items():
+            models = list(self.dynamic_skeletons)
+            log.d(f"Aggregating {len(sk)} measurements from camera {cam} on {len(models)} models")
+            # Each row is a model, each column a new measurement
+            W = np.full((len(models), len(sk)), np.nan)
+            for j, model in enumerate(models):
+                for i, measured in enumerate(sk):
+                    W[j,i] = self.calculate_hungarian_weight(measured, model)
+            # All the pairs over the threshold cost the same: none of them is accepted
+            W = np.where(W <= self.lsa_treshold, W, self.lsa_treshold + 1)
+            paired = {i: models[j] for j, i in zip(*linear_sum_assignment(W)) if W[j,i] <= self.lsa_treshold}
 
-                    # if the chosen model is real and the measure is not fake, but the score is too high -> create a new model to fit that
-                    else:
-                        log.d("Model " + str(self.dynamic_skeletons[i].name) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
-                        new_skeleton = self._new_dynamic_skeleton(self.name+1)
-                        self.name +=1
-                        new_skeleton.measurements.append(sk[j].person)
-                        new_skeleton.qpIK_problems = self.qpIK_problems
-                        self.dynamic_skeletons.append(new_skeleton)
-                        sk[j].queues[0] = self.dynamic_skeletons[i].name
-                
-                # It's a valid assignment, so assign measure j to model i
+            for i, measured in enumerate(sk):
+                model = paired.get(i)
+                if model is None:
+                    model = self._add_model(measured.person, cam)
+                    log.d(f"New model {model.name} for measurement {i} of camera {cam}")
                 else:
-                    log.d("Model " + str(self.dynamic_skeletons[i].name) + " must be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
-                    self.dynamic_skeletons[i].measurements.append(sk[j].person)
-                    self.dynamic_skeletons[i].qpIK_problems = self.qpIK_problems
-                    sk[j].queues[0] = self.dynamic_skeletons[i].name
+                    model.measurements.append(measured.person)
+                    model.cameras.add(cam)
+                measured.queues[0] = model.name
         stop = time.time()
         log.d("Time elapsed for hungarian:"+str(stop-start))
         
@@ -230,32 +212,31 @@ class DynamicAggregator(Aggregator):
         # ----------------- Skeleton fitting -----------------
         for s in self.dynamic_skeletons:
             
-            # Set the skeleton timestamp if there has been a measurement collected
-            if len(s.measurements) > 0:
-                s.last_timestamp = s.timestamp
-                s.timestamp = max(timestamps)
-            
             # Clean from false keypoints if there are more than one measurement and is already initialized
-            if len(s.measurements) > 1 and np.any(s._nimble.getPositions() != s.neutral_position):
-                pos = s.to_numpy().reshape(-1,3)
+            if len(s.measurements) > 1 and s.pose is not None:
                 mat = np.array([m[self.mapping] for m in s.measurements])
-                for kp in range(mat.shape[1]):
-                    # If there are more than one target
-                    if sum(~np.isnan(mat[:,kp,0])) > 1:
-                        # Remove the fartherst keypoint
-                        to_delete = np.nanargmax([DynamicAggregator.compute_distance(mat[m,kp,:],pos[kp,:]) for m in range(mat.shape[0])])
-                        mat[to_delete,kp,:] = np.nan
-                for dim,m in enumerate(s.measurements):
-                    m[self.mapping] = mat[dim,:,:]
-                    if np.all(np.isnan(m[self.mapping])):
-                        s.measurements.pop(dim)
+                self.remove_disagreeing(mat, s.pose)
+                for m, cleaned in zip(s.measurements, mat):
+                    m[self.mapping] = cleaned
+                s.measurements = [m for m in s.measurements if not np.all(np.isnan(m[self.mapping]))]
+
+            # Set the skeleton timestamp if there has been a measurement collected
+            if s.measurements:
+                s.last_timestamp = s.timestamp
+                s.timestamp = now
+                s.hits += 1
+                # A person is believed when two cameras agree, or when the same camera keeps seeing it
+                if len(s.cameras) >= 2 or s.hits >= GlobalOption.COMETH_MIN_HITS:
+                    s.confirmed = True
 
         # Move sequentially the model towards the measurements assigned
         for sk in self.dynamic_skeletons:
             # Do something if there are measurements
             if sk.measurements:
-                dt = float((s.timestamp-s.last_timestamp)/1000) if sk.last_timestamp != 0 else self.delta_time
+                dt = float((sk.timestamp-sk.last_timestamp)/1000) if sk.last_timestamp != 0 else self.delta_time
                 self.fit_model(sk,dt=dt)
+
+        self.merge_duplicates()
         
         # Parallel version (#TODO there may be a race contition on the dict)
         # with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
@@ -289,9 +270,10 @@ class DynamicAggregator(Aggregator):
         #     el["body_id"] = new_id+10017
                 
         for sk in self.dynamic_skeletons:
+            if not sk.confirmed or sk.pose is None:
+                continue
             con = np.full((18,3),np.nan)
-            to_mix = sk.to_numpy().reshape(-1,3)
-            con[self.mapping,:] = to_mix
+            con[self.mapping,:] = sk.pose
             # con[self.mask_ice,:] = to_mix[self.mapping_kps,:]
             fusion.append({'keypoints': con.tolist(), 'body_id':sk.name})
             
@@ -300,27 +282,50 @@ class DynamicAggregator(Aggregator):
         return curr_data
 
     def calculate_hungarian_weight(self, s_measured : Skeleton_agg, s_model : DynamicSkeleton) -> float:
-        # If the model skeleton is not yet initialized, we have to look at the previous positions
-        # NB: s_model.measurements are the previously added measurements from other cameras.
-        # It's for the case when the skeleton in new but it's seen by more than one camera
-        if np.all(s_model._nimble.getPositions() == s_model.neutral_position) and s_model.measurements: # DEBUG V3: added " and s_model.measurements"
-            scores = []
-            for m in s_model.measurements:
-                scores.append(self.compute_distance(np.nanmean(m,axis=0),np.nanmean(s_measured.person,axis=0)))
-            return min(scores)
-        elif np.any(s_model._nimble.getPositions() != s_model.neutral_position):
-            pos3d = s_model.to_numpy().reshape(-1,3)
-            res,distances  = self.compute_per_keypoint_distance(pos3d,s_measured.person[self.mapping,:])
-            return np.partition(distances, 1)[1]
-        return np.nan
-    
+        """Median distance between the joints of the measurement and of the model, NaN if they share too few."""
+        measured = np.array(s_measured.person, dtype=float)[self.mapping,:]
+        if s_model.pose is not None:
+            return self.median_joint_distance(s_model.pose, measured)
+        # The model is new and not fitted yet: compare with the measurements the other cameras gave it in this step
+        distances = [self.median_joint_distance(m[self.mapping,:], measured) for m in s_model.measurements]
+        return min((d for d in distances if not np.isnan(d)), default=np.nan)
+
+    def merge_duplicates(self):
+        """
+        Two models closer than COMETH_MERGE_DISTANCE are the same person, unless a camera measured both of them in
+        this step. The confirmed one stays, or the oldest.
+        """
+        kept = []
+        for s in sorted(self.dynamic_skeletons, key=lambda s: (not s.confirmed, s.name)):
+            if s.pose is not None and any(
+                    not (s.cameras & k.cameras)
+                    and self.median_joint_distance(s.pose, k.pose) < GlobalOption.COMETH_MERGE_DISTANCE
+                    for k in kept if k.pose is not None):
+                log.d(f"Model {s.name} removed: duplicate")
+                continue
+            kept.append(s)
+        self.dynamic_skeletons = sorted(kept, key=lambda s: s.name)
+
     @staticmethod
-    def compute_distance(A,B):
-        return np.sqrt( (A[0]-B[0])**2 + (A[1]-B[1])**2 + (A[2]-B[2])**2 )
-    
+    def remove_disagreeing(mat, pos):
+        """
+        Sets to NaN, in place, the joints on which a camera disagrees with the others: far from their median with three
+        or more cameras; with two cameras far from each other, the one farther from the current model.
+
+        :param mat: measurements (cameras x joints x 3)
+        :param pos: joints of the model (joints x 3)
+        """
+        limit = GlobalOption.COMETH_MAX_DISAGREEMENT
+        for kp in range(mat.shape[1]):
+            seen = np.where(~np.isnan(mat[:,kp,0]))[0]
+            if len(seen) >= 3:
+                d = np.linalg.norm(mat[seen,kp] - np.median(mat[seen,kp], axis=0), axis=1)
+                mat[seen[d > max(limit, 1.5*np.median(d))],kp] = np.nan
+            elif len(seen) == 2 and np.linalg.norm(mat[seen[0],kp] - mat[seen[1],kp]) > 2*limit:
+                mat[seen[np.argmax(np.linalg.norm(mat[seen,kp] - pos[kp], axis=1))],kp] = np.nan
+
     @staticmethod
-    def compute_per_keypoint_distance(A,B):
-        distances = np.zeros(A.shape[0])
-        for i in range(A.shape[0]):
-            distances[i] = np.linalg.norm(A[i,:]-B[i,:])
-        return np.nanmean(distances), distances
+    def median_joint_distance(A, B, min_joints=3):
+        d = np.sqrt(((A - B)**2).sum(axis=1))
+        d = d[~np.isnan(d)]
+        return float(np.median(d)) if len(d) >= min_joints else np.nan

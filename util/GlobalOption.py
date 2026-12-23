@@ -74,8 +74,9 @@ MINIMUN_HEIGHT_ANKLE = -0.1 #in ICE Lab
 MAXIMUM_HEIGHT_ANKLE = 0.9  #in ICE Lab
 
 MAXIMUM_VELOCITY = 5.0 # None in ICE Lab
-LSA_TRESHOLD = 1
-SMOOTHING_FACTOR = 0.001
+LSA_TRESHOLD = 0.5 # m, median joint distance to assign a measurement to a model
 COMETH_DELTA_TIME = 100 # ms
 COMETH_TIMEOUT = 500 # ms
-
+COMETH_MIN_HITS = 3 # steps to publish a new model seen by one camera only (two cameras: at once)
+COMETH_MERGE_DISTANCE = 0.25 # m, median joint distance under which two models are the same person
+COMETH_MAX_DISAGREEMENT = 0.15 # m, distance of a joint from the median of the cameras to discard it

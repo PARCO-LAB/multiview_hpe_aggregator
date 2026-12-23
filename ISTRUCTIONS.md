@@ -110,10 +110,10 @@ Sulla precisione: i keypoint misurati del nuovo nodo hanno ~7 cm di errore media
   5. fa la fusione temporale (`fusion/temporal_fusion.py`: tracking + EMA/filtri);
   6. pubblica `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`.
 - `physics_aggregator.py`, classe `DynamicAggregator`, cioè COMETH:
-  1. per ogni camera associa le misure ai modelli `DynamicSkeleton` con l'ungherese (`LSA_TRESHOLD`);
-  2. crea un modello nuovo per ogni misura non associata e cancella i modelli dopo `COMETH_TIMEOUT`;
-  3. scarta outlier e punti sotto il pavimento;
-  4. `fit_model`: IK convessa su un modello biomeccanico (`nimblephysics` + `cvxpy`, file `COMETH/bsm.osim`, `BODY12/BODY15*.xml`), usando solo 12 dei 18 punti (`self.mapping`);
+  1. per ogni camera associa le misure ai modelli `DynamicSkeleton` con l'ungherese (distanza mediana dei giunti, soglia `LSA_TRESHOLD`);
+  2. crea un modello nuovo per ogni misura non associata e cancella i modelli dopo `COMETH_TIMEOUT`. Un modello nuovo si pubblica solo se lo vedono due camere, o una per `COMETH_MIN_HITS` passi; i doppioni entro `COMETH_MERGE_DISTANCE` vengono fusi, salvo che una camera li abbia visti entrambi nello stesso passo;
+  3. scarta i punti sotto il pavimento e i giunti su cui una camera non concorda con le altre (`COMETH_MAX_DISAGREEMENT`);
+  4. `fit_model`: IK convessa su un modello biomeccanico (`nimblephysics`, più il solver `COMETH/qp_solver.py` compilato con numba dal branch COMETH `fix-qpik`, `cvxpy` nelle revisioni precedenti; file `COMETH/bsm.osim`, `BODY12/BODY15*.xml`), usando solo 12 dei 18 punti (`self.mapping`);
   5. pubblica nello stesso formato `con`, senza il collo.
 - `communication/`: `mqtt_communication.py` (subscriber/publisher live; `ENABLE_PATCH_FOR_ICE`, `KNOWN_CAMERA_POSITIONS`), `kafka_communication.py`, `simple_json_communication.py` (`BasicJsonCommunication`, sorgente offline da file JSON, usata dai test Panoptic), `json_communication.py` (vecchia).
 - `fusion/`, `filter/` (FLK, Butterworth, Savitzky-Golay, tracker), `skeleton/skeleton.py` (classe `Skeleton` sui 18 punti), `util/constant.py` (`KEY_*`, `Joints`, `VALID_BOXES` del laboratorio ICE per topic), `util/GlobalOption.py` (tutte le soglie e le convenzioni d'asse).
@@ -230,7 +230,7 @@ Valori per giunto: `bench/vicon/reference/2026-12-11_s0_lift.json`. Le etichette
 - **Lettura:**
   - la fusione semplice sulle misure 3D del nuovo nodo (5,9 cm) batte ogni camera singola e COMETH (9,9 cm);
   - il 2.5D peggiora tutto con il nuovo nodo;
-  - COMETH perde precisione probabilmente per la definizione dei giunti del modello biomeccanico rispetto ai marker Vicon. È un'ipotesi da verificare.
+  - COMETH perdeva precisione perché l'IK si fermava dopo circa una iterazione, non per la definizione dei giunti: corretto, fa 5,2–5,3 cm (sezione 6.4).
 
 ### 6.3 Generare nuove registrazioni
 
@@ -297,6 +297,22 @@ $R panoptic wip-new $NEW                               # working tree
 - **Getter live:** la prima versione prendeva solo le code con timestamp identico al minimo, come `BasicJsonCommunication`. In live le camere non sono allineate al millisecondo, quindi ogni passo vedeva una sola camera: DetRe 12% per COMETH e 11% per standard. Ora il getter MQTT prende l'ultimo messaggio di ogni camera e scarta i precedenti, come la v6.
 - **COMETH:** con `origin/main` gira in live al livello della v6. Su Vicon fa un po' meglio, su haggling ha recall simile ma errore più alto. Resta lento con più persone: 263 messaggi in 60 s. Nel log compaiono una volta `ARPACK error 3` e molte righe `Removed <giunto>` stampate da COMETH.
 - **Standard (codice di `master`):** recall e precisione buone, ma 328 cambi di ID contro i 7–11 dell'aggregatore 2023 (`117e047`). È una regressione del tracking del 2024-25, non ancora indagata.
+- **COMETH corretto (branch `cometh-fix` + COMETH `fix-qpik`, 23-12-2026, live, input `/3d`):**
+
+  | Banco | DetRe | DetPr | Cambi ID | Mediano | PCK@10 |
+  |---|---|---|---|---|---|
+  | Vicon (2 giri) | – | – | – | 5,2–5,3 cm | 85% |
+  | haggling (2 giri) | 99% | 98–99% | 0–2 | 4,0 cm | 92% |
+  | ultimatum1, 7 persone (2 giri) | 100% | 99–100% | 1 | 5,1 cm | 89% |
+  | sports1 | 100% | 97% | 2 | 5,3 cm | 93% |
+  | build1 | 99% | 98% | 3 | 3,9 cm | 91% |
+  | office1 | 100% | 100% | 2 | 3,7 cm | 95% |
+  | office2 | 100% | 100% | 0 | 4,2 cm | 95% |
+
+  - Tempo reale: circa 950 messaggi in 60 s su ogni sequenza (passo di 67 ms). Con 7 persone un passo dura circa 53 ms, quindi oltre non c'è molto margine.
+  - Cause trovate: `qpIK` compilava un problema cvxpy per ogni combinazione di giunti visti (da cui la lentezza e `ARPACK error 3`); il criterio di arresto usava la media degli errori con segno e fermava l'IK dopo circa una iterazione (da cui l'errore alto).
+  - Smentite: i limiti `QDOT_*` non erano usati (`MAXIMUM_VELOCITY` li sostituisce) e il filtro di Kalman non aveva effetto (tolto).
+  - Senza numba i risultati sono identici, ma con 3 persone un passo dura circa 170 ms: in live numba serve.
 - Il confronto con COMETH `a5593b0` è stato fatto solo con il getter vecchio. Le altre sequenze Panoptic non sono ancora state rifatte.
 
 #### Altre sequenze Panoptic (`bench/panoptic_<sequenza>/`)

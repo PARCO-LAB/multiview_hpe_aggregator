@@ -8,3 +8,4 @@ scipy
 typed-argument-parser
 nimblephysics
 cvxpy
+numba
