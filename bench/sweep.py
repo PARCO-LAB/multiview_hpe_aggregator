@@ -13,6 +13,7 @@ mqtt_maeve_cpp/tool/eval_aggregator.py (Vicon) and eval_multi.py (Panoptic), as 
     .venv/bin/python bench/sweep.py 'default:' 'median:fusion.method=median' 'legacy:source=legacy' \
         [--bench vicon panoptic] [--jobs 8]
     .venv/bin/python bench/sweep.py --grid methods     # a predefined grid (see GRIDS)
+    .venv/bin/python bench/sweep.py --bench panoptic --src new yolo26s vitpose    # same frames, other pose networks
 """
 import argparse
 import glob
@@ -36,20 +37,22 @@ NAS = os.path.expanduser('~/nas/BEFINE/validation_04_02_2022')
 SMPLX_MODEL = os.environ.get('SMPLX_MODEL', os.path.expanduser('~/nas/HUMAN_MODEL/SMPL_MODELS/SMPLX_NEUTRAL.npz'))
 
 
-def bench_pairs(bench):
-    """topic=file pairs of a bench folder: cameras from cfg/cameras, recordings data/<cam>*_new.json[.gz],
-    data/<cam>*_smplx.json[.gz], data/<cam>_meta.json."""
+def bench_pairs(bench, src='new'):
+    """topic=file pairs of a bench folder: cameras from cfg/cameras, recordings data/<cam>*_<src>.json[.gz],
+    data/<cam>*_smplx.json[.gz] (same run as new, only with it), data/<cam>_meta.json."""
     root = os.path.join(REPO, 'bench', bench)
     cams = [c.strip() for c in open(os.path.join(root, 'cfg', 'cameras')) if c.strip()]
     pairs = []
     for cam in cams:
-        for kind, pattern in (('3d', '%s_*new.json*'), ('3d/smplx', '%s_*smplx.json*'), ('3d/meta', '%s_meta.json')):
+        for kind, pattern in (('3d', '%s_*' + src + '.json*'), ('3d/smplx', '%s_*smplx.json*'), ('3d/meta', '%s_meta.json')):
+            if kind == '3d/smplx' and src != 'new':
+                continue
             found = sorted(glob.glob(os.path.join(root, 'data', pattern % cam)))
             found = [f for f in found if os.path.basename(f).split('_')[0] == cam]
             if found:
                 pairs.append('befine/%s/%s=%s' % (cam, kind, found[0]))
             elif kind == '3d':
-                raise FileNotFoundError('no recording for camera %s in %s/data' % (cam, root))
+                raise FileNotFoundError('no %s recording for camera %s in %s/data' % (src, cam, root))
     return pairs
 
 
@@ -108,14 +111,16 @@ def evaluate(bench, path):
 
 
 def job(args):
-    bench, spec = args
+    bench, src, spec = args
     label, opts, sets = parse_config(spec)
+    if src != 'new':
+        label = src + '-' + label
     params = apply(Params(), sets)
     t0 = time.time()
-    retained, msgs = _DATA[bench]
+    retained, msgs = _DATA[bench, src]
     if not opts['meta']:
         retained = [(t, m) for t, m in retained if not t.endswith('/meta')]
-    out = run(_DATA[bench + '_pairs'], params, '/3d', opts['source'], opts['min_conf'], preloaded=(retained, msgs),
+    out = run(_DATA[bench + '_pairs', src], params, '/3d', opts['source'], opts['min_conf'], preloaded=(retained, msgs),
               smplx_model=SMPLX_MODEL if opts['smplx'] else '', smplx_params=SmplxParams(solver=opts['smplx_solver']))
     dt = time.time() - t0
     od = os.path.join(REPO, 'bench/out/offline', bench)
@@ -127,7 +132,7 @@ def job(args):
         fk = os.path.join(od, label + '-fk_agg.jsonl')
         write(smplx_as_keypoints(out), fk)
         r['smplx_fk'] = evaluate(bench, fk)
-    r.update(bench=bench, label=label, spec=spec, run_s=dt, messages=len(out))
+    r.update(bench=bench, src=src, label=label, spec=spec, run_s=dt, messages=len(out))
     return r
 
 
@@ -156,11 +161,11 @@ def smplx_as_keypoints(out):
 
 
 def table(results):
-    for bench in dict.fromkeys(r['bench'] for r in results):
-        rs = [r for r in results if r['bench'] == bench]
+    for bench, src in dict.fromkeys((r['bench'], r['src']) for r in results):
+        rs = [r for r in results if (r['bench'], r['src']) == (bench, src)]
         if not rs:
             continue
-        print('\n== %s ==' % bench)
+        print('\n== %s ==' % (bench if src == 'new' else bench + ' / ' + src))
         if bench == 'vicon':
             print('%-34s %7s %7s %6s %6s %6s' % ('label', 'median', 'mpjpe', 'pck10', 'pck20', 'cover'))
             for r in sorted(rs, key=lambda r: r['median_cm']):
@@ -189,6 +194,8 @@ def main():
     ap.add_argument('configs', nargs='*')
     ap.add_argument('--grid', choices=sorted(GRIDS))
     ap.add_argument('--bench', nargs='+', default=['vicon', 'panoptic'], help="bench folders; 'panoptic*' = all")
+    ap.add_argument('--src', nargs='+', default=['new'], help='pose network of the recordings: new (edge node), old, or '
+                    'a network of bench/make_estimators.py; several = one table each')
     ap.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
     args = ap.parse_args()
     configs = list(args.configs) + (GRIDS[args.grid] if args.grid else [])
@@ -201,9 +208,10 @@ def main():
     if not configs:
         configs = ['default:']
     for bench in args.bench:
-        _DATA[bench + '_pairs'] = bench_pairs(bench)
-        _DATA[bench] = load_messages(_DATA[bench + '_pairs'])
-    tasks = [(b, c) for b in args.bench for c in configs]
+        for src in args.src:
+            _DATA[bench + '_pairs', src] = bench_pairs(bench, src)
+            _DATA[bench, src] = load_messages(_DATA[bench + '_pairs', src])
+    tasks = [(b, s, c) for b in args.bench for s in args.src for c in configs]
     with mp.get_context('fork').Pool(args.jobs) as pool:
         results = pool.map(job, tasks, chunksize=1)
     table(results)

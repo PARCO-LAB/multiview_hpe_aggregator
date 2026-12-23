@@ -380,13 +380,57 @@ Primi risultati, offline con tempo ideale (errore mediano / medio, cm). "Prototi
 | `shelf` | 10,3 / 13,3 | 9,2 / 10,2 | 9,7 / 12,4 | 6,6 / 8,9 | 6,6 / 7,5 |
 
 - **COMETH attuale non supera l'esame:** su `h36m_s11` è peggio della camera migliore, su `shelf` è peggio della media semplice.
-- **Persone doppie:** su `shelf` COMETH pubblica 5,6 persone per messaggio, `bevibe_agg` 3,8 (in scena sono al massimo 4 circa). Le soglie di associazione sono state scelte su camere con profondità.
+- **Persone doppie (cause in 6.6):** su `shelf` COMETH pubblica 5,6 persone per messaggio, `bevibe_agg` 3,8 (in scena sono al massimo 4 circa). Le soglie di associazione sono state scelte su camere con profondità.
 - **Thread (corretto):** OpenBLAS divideva matrici piccole fra 8 thread e rallentava COMETH: 79 ms per passo contro 28 con un thread solo. Ora `multip_aggregator.py` imposta un thread per le librerie numeriche prima di caricare numpy; una variabile già esportata (`OPENBLAS_NUM_THREADS=8`) prevale. Live, 8 thread → 1:
   - `shelf`: 156–159 → 2–6 cambi ID, DetRe 81–82% → 100%, 294–326 → circa 780 messaggi;
   - haggling (3 giri alternati per parte): 112–119 → 2–6 cambi ID, circa 650 → 950 messaggi, mediana 4,2–4,5 → 4,0 cm;
   - `h36m_s11`: nessuna differenza (6,0–6,2 cm). L'errore medio ogni tanto passa da 7,6 a 9,4 cm con entrambi: varia fra un giro e l'altro.
 - **Live con la correzione:** Vicon 5,1 cm; `h36m_s9` 6,6; `h36m_s11` 6,0–6,4; `shelf` 9,6; ultimatum1 (7 persone) 5,3 cm, 1 cambio ID, 929 messaggi.
 - **Con trt_pose** (primi 30 s, COMETH attuale → prototipo, mediana): haggling 11,2 → 8,8, sports1 8,5 → 7,1, build1 14,5 → 9,3 cm. DetPr resta 60–75% su haggling e build1, sempre per persone in più.
+
+### 6.6 Stesse scene, reti diverse (23-12-2026)
+
+`bench/make_estimators.py` rigenera gli ingressi di Vicon e Panoptic con altre reti: stessi fotogrammi, camere, profondità e ground truth, cambia solo l'estimatore. Così ogni differenza dipende dalla rete.
+
+| Rete | Tipo | Profondità | Camera singola, haggling (mediana; persone trovate) |
+|---|---|---|---|
+| `new` (RTMPose-s, nodo edge) | due stadi | camera | 5,1 cm; 81% |
+| `yolo26s` (yolo26s-pose) | uno stadio | camera | 6,1 cm; 91% |
+| `vitpose` (ViTPose-B, riquadri di yolo26s) | transformer | camera | 5,6 cm; 92% |
+| `multihmr` (Multi-HMR 672-S) | modello SMPL-X | stimata dall'immagine | 19,1 cm; 83% |
+
+`yolo26s` e `vitpose` passano dallo stesso `lifting.py` del nodo edge, con gli stessi parametri. Generate per `vicon`, `panoptic` (haggling), `panoptic_160422_ultimatum1` e `panoptic_161029_sports1`. Ultralytics è AGPL-3.0: per un banco va bene, prima di metterlo in produzione va controllata la licenza.
+
+```bash
+RAW3D=1 BENCHES=panoptic bench/panoptic_all.sh <label> yolo26s                                  # live
+.venv/bin/python bench/sweep.py 'bevibe:' --bench vicon panoptic --src new yolo26s vitpose      # offline
+```
+
+Errore mediano / medio in cm, offline (haggling e Vicon interi, ultimatum1 e sports1 primi 30 s):
+
+| Banco, rete | COMETH `fix-qpik` | Prototipo COMETH | `bevibe_agg` |
+|---|---|---|---|
+| Vicon, `new` | 5,3 / 6,7 | 4,9 / 5,9 | 5,0 / 6,5 |
+| Vicon, `yolo26s` | 5,4 / 6,9 | 4,9 / 5,4 | 5,2 / 6,9 |
+| Vicon, `vitpose` | 5,0 / 6,3 | 4,5 / 5,0 | 4,8 / 6,1 |
+| Vicon, `multihmr` | 18,4 / 41,4 | 11,8 / 13,9 | 14,1 / 19,7 |
+| haggling, `new` | 4,0 / 5,3 | 3,2 / 3,8 | 3,6 / 4,9 |
+| haggling, `yolo26s` | 4,2 / 5,5 | 3,3 / 3,9 | 3,7 / 4,8 |
+| haggling, `vitpose` | 3,8 / 5,2 | 2,8 / 3,6 | 3,3 / 4,3 |
+| haggling, `multihmr` | 9,7 / 11,0 | 9,8 / 10,8 | 9,9 / 11,1 |
+| ultimatum1, `new` | 5,2 / 7,0 | 4,7 / 5,9 | 4,8 / 5,8 |
+| ultimatum1, `yolo26s` | 5,4 / 6,7 | 4,7 / 5,3 | 5,0 / 6,0 |
+| ultimatum1, `vitpose` | 5,7 / 7,6 | 4,5 / 5,5 | 4,7 / 5,8 |
+| sports1, `new` | 5,3 / 5,8 | 4,6 / 5,0 | 4,9 / 5,6 |
+| sports1, `yolo26s` | 5,5 / 6,2 | 4,9 / 5,4 | 5,0 / 5,9 |
+| sports1, `vitpose` | 5,4 / 6,4 | 4,5 / 4,9 | 4,7 / 5,4 |
+
+- **Precisione dei giunti:** con le reti che usano la profondità la classifica fra i motori non cambia. Il prototipo dà la mediana e, tolto un caso, la media più basse.
+- **Persone in più (DetPr):** con COMETH su haggling 99% (`new`), 84% (`yolo26s`), 78% (`vitpose`); su ultimatum1 99%, 86%, 91%. `bevibe_agg` resta al 97–100%. Il prototipo non cambia nulla. Sono due difetti diversi:
+  - **persone viste da una sola camera** (`yolo26s`, `vitpose`): bastano 3 rilevamenti di una camera per confermarle (`COMETH_MIN_HITS`). Su haggling quasi tutte sono oltre il bordo dell'area coperta: in parte persone vere appena uscite, che la GT non annota, in parte scheletri falsi (uno, con il bacino a 27 cm da terra, dura oltre 10 s). `bevibe_agg` chiede due camere;
+  - **doppioni** (`multihmr` e `shelf`): le camere non concordano sulla distanza della persona e nascono due modelli a 0,4–0,5 m. Su `shelf` il 46% delle persone pubblicate ne ha un'altra a meno di 0,6 m, contro il 4% di `bevibe_agg`.
+- **`multihmr` su Panoptic è un caso limite:** su ultimatum1 e sports1 anche `bevibe_agg` scende al 48% di DetPr. Serve a vedere come cede un motore, non a misurarne la precisione.
+- **Live, `yolo26s` su haggling:** 955 messaggi, 4,2 cm, DetPr 83%, 1 cambio ID, come offline.
 
 ## 7. Pubblicare
 

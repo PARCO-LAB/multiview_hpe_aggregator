@@ -2,10 +2,10 @@
 # Runs one aggregator configuration on every CMU Panoptic bench (bench/panoptic*/, one per sequence) with bench/run.sh
 # and scores it with mqtt_maeve_cpp/tool/eval_multi.py.
 #
-#   [REV=... RAW3D=... CONVERT=... AGGREGATOR=... AGG_ARGS=... IMAGE=...] bench/panoptic_all.sh <label> [new|old] [smplx]
+#   [REV=... RAW3D=... CONVERT=... AGGREGATOR=... AGG_ARGS=... IMAGE=...] bench/panoptic_all.sh <label> [new|old|<network>] [smplx]
 #
 # new (default) replays the new edge node recordings kN_new, old the 2024 trt_pose outputs kN_old (where the sequence
-# has them); smplx also publishes the kN_smplx/kN_meta streams (format=both, new only). The env is passed to run.sh.
+# has them), <network> those of bench/make_estimators.py (yolo26s, vitpose, multihmr); smplx also publishes the kN_smplx/kN_meta streams (format=both, new only). The env is passed to run.sh.
 # BENCHES="panoptic panoptic_161029_build1" limits the sequences. Output per bench: bench/out/<bench>/<label>_agg.jsonl
 # and <label>_eval.json; at the end one table with a row per sequence.
 set -euo pipefail

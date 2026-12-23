@@ -22,6 +22,7 @@ There is no unit test suite or linter. `test_filter.py` and `test_butter.py` are
 - `vicon`: one person, Vicon ground truth (`s0_lift`, cameras nx4–nx6). It measures precision. Score it with `../mqtt_maeve_cpp/tool/eval_aggregator.py`.
 - `panoptic`: CMU Panoptic `170407_haggling_a1`, up to 3 people, Kinects 6–10. It measures association and tracking. Score it with `../mqtt_maeve_cpp/tool/eval_multi.py`, which reports DetRe/DetPr, ID switches, MOTA and the error.
 - `h36m_s9`, `h36m_s11`, `shelf`: generalisation benches (RGB-only cameras, other estimators, other ground truth), built by `bench/make_h36m.py` and `bench/make_shelf.py`. Use them to check, never to tune: an engine must beat the best single camera and the plain mean on all of them. `multip_aggregator.py` limits the maths libraries to one thread: keep it, more threads make COMETH lose people live. Details and first results in `ISTRUCTIONS.md` §6.5.
+- Same scenes, other pose networks: `bench/make_estimators.py` writes `<cam>_<net>` recordings (`yolo26s`, `vitpose`, `multihmr`) for `vicon` and `panoptic*`. Use them with `bench/sweep.py --src <net>` and `bench/panoptic_all.sh <label> <net>`. Results in `ISTRUCTIONS.md` §6.6.
 
 ```bash
 D=bench/panoptic/data; NEW=""; for n in 6 7 8 9 10; do NEW="$NEW $D/k${n}_new.json.gz"; done
