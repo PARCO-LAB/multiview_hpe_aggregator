@@ -464,6 +464,17 @@ Prima → dopo, offline (haggling primi 40 s, ultimatum1 25 s, con `multihmr` 15
 - **Tempo:** circa 0,5 ms in più per passo.
 - **Live** (un giro per banco, posizioni da `meta`, nessun errore nei log): haggling `new` 4,0 cm, DetRe 99%, DetPr 99%, 0 cambi ID; haggling `vitpose` 3,8 cm, 100%, 98%, 0; `shelf` 9,8 cm, 100%, 37%, 1 cambio ID; Vicon 5,2 cm.
 
+### 6.8 COMETH: pavimento nell'IK (23-12-2026)
+
+Vincolo rigido dentro `qpIK` (COMETH branch `floor-constraint`, aggregatore branch `cometh-floor`): nessun giunto può scendere sotto il pavimento di più di `COMETH_FLOOR_MARGIN` = 5 cm (`inf` lo spegne). Il margine copre gli errori di calibrazione: su `shelf` la caviglia della GT sta a circa −3 cm. Senza il parametro `floor` di `qpIK` (altre revisioni di COMETH) l'aggregatore funziona come prima.
+
+- **Solutore** (`solve_qp`): lo scarto dal pavimento è un'incognita in più con limite `s >= 0`, legata da una molla molto rigida. Una soluzione esiste sempre, anche se i limiti di velocità impediscono di risalire subito. Verificato contro SciPy su 1000 problemi. Se il metodo veloce entra in ciclo subentra `primal_active_set`, che sostituisce la discesa a coordinate.
+- **Quando agisce:** solo su `build1` (persona accucciata), nell'11% delle pose con 5 camere e nel 28% con la sola k8. Quasi sempre la caviglia non è misurata da nessuna camera e il modello la mette fino a 40 cm sottoterra.
+- **Effetto su quelle pose**, errore medio delle gambe: con la sola k8 11,8 → 9,5 cm; con 5 camere 17,6 → 17,6 cm (15,4 con margine 0). La caviglia sottoterra risale ma non si avvicina a quella vera (33,9 → 35,0 cm): il vincolo dice dove non può stare, non dove sta.
+- **Media di scena:** invariata su tutti i banchi, compreso `shelf`.
+- **Punti misurati sotto quota zero:** restano scartati. Tenerli non cambia nulla su `build1`.
+- **Auto-collisione: provata e non inserita.** Prototipo a molle dentro l'IK (avambracci-busto, tibia-tibia), peso relativo a un punto visto da una camera. Con peso 1 l'errore non cambia (±0,2 cm) e con più camere le compenetrazioni restano quasi tutte (ultimatum1 24 → 23% delle pose). Con peso 10 calano, ma l'errore medio sale: ultimatum1 6,9 → 8,2 cm, haggling con la sola k7 10,7 → 12,2; migliora solo haggling a 5 camere (5,5 → 5,3). Con più camere le braccia compenetrate sono misurate nel 98–100% dei casi: il problema è nelle misure, non nella loro mancanza.
+
 ## 7. Pubblicare
 
 ### Codice

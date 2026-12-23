@@ -19,6 +19,7 @@ from fusion import SpatialFusion, TemporalFusion, SpatialFusionLog
 import concurrent.futures
 import time
 import os
+import inspect
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
@@ -51,6 +52,11 @@ class DynamicAggregator(Aggregator):
         self.max_velocity = GlobalOption.MAXIMUM_VELOCITY # replaces COMETH's QDOT_*_BOUND unless None
         self.timeout = GlobalOption.COMETH_TIMEOUT
         self.delta_time = GlobalOption.COMETH_DELTA_TIME
+
+        # Floor for the IK, if this COMETH revision supports it
+        self.floor = {}
+        if np.isfinite(GlobalOption.COMETH_FLOOR_MARGIN) and "floor" in inspect.signature(DynamicSkeleton.qpIK).parameters:
+            self.floor["floor"] = (GlobalOption.ARROW_UP * np.eye(3)[GlobalOption.HEIGHT_AXIS], -GlobalOption.COMETH_FLOOR_MARGIN)
 
         # Load the biomechanical model and compile the solver now, not when the first person appears
         self._new_dynamic_skeleton(None)
@@ -110,7 +116,7 @@ class DynamicAggregator(Aggregator):
         
         # move the skeleton towards the target (if there are still targets)
         if s.measurements:
-            s.qpIK([m[self.mapping,:] for m in s.measurements],dt=dt)
+            s.qpIK([m[self.mapping,:] for m in s.measurements],dt=dt,**self.floor)
             s.pose = s.to_numpy().reshape(-1,3)
         
 
