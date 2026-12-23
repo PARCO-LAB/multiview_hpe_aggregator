@@ -12,7 +12,7 @@ from typing import Literal
 from core import Aggregator
 from communication import MqttCommunication, KafkaCommunication
 from physics_aggregator import DynamicAggregator
-from util import Log
+from util import Log, GlobalOption
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
@@ -54,6 +54,8 @@ def main():
     # Handle config
     config = configparser.ConfigParser(allow_no_value=True)
     config.read(config_file)
+    GlobalOption.HEIGHT_AXIS = config["GENERAL"].getint("height-axis", fallback=2)
+    GlobalOption.ARROW_UP = config["GENERAL"].getint("arrow-up", fallback=1)
 
     # Init communication
     if args.subscriber not in ["kafka", "mqtt", "none"]:
@@ -103,6 +105,10 @@ def main():
             auth = True
         return auth
 
+    subscriber_options = {}
+    if subscriber_class is MqttCommunication:
+        subscriber_options["topic_suffix"] = config["SUBSCRIBE-COMMUNICATION"].get("topic-suffix", fallback="")
+
     subscriber = subscriber_class(
         communication_topics,
         config["SUBSCRIBE-COMMUNICATION"]["broker-ip"],
@@ -113,7 +119,8 @@ def main():
         config["SUBSCRIBE-COMMUNICATION"]["password"],
         None,
         config["GENERAL"].getboolean("debug"),
-        log_lvl
+        log_lvl,
+        **subscriber_options
     )
 
     publisher = None

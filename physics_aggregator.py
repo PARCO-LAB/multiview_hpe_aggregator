@@ -4,7 +4,12 @@ import logging
 from logging import DEBUG
 from communication.simple_json_communication import BasicJsonCommunication
 from core import Aggregator
-from COMETH import DynamicSkeleton,Skeleton
+try:
+    from COMETH import DynamicSkeleton, Skeleton
+except ImportError:
+    # COMETH main moved its Python package one level below the repository root
+    # and removed the root-level re-exports used by older revisions.
+    from COMETH.COMETH import DynamicSkeleton, Skeleton
 from util import Log, KEY_MESSAGE, GlobalOption
 from skeleton import Skeleton as Skeleton_agg
 import numpy as np
@@ -13,6 +18,7 @@ from scipy.optimize import linear_sum_assignment
 from fusion import SpatialFusion, TemporalFusion, SpatialFusionLog
 import concurrent.futures
 import time
+import os
 
 log = Log(__name__, enable_console=True, enable_file=False)
 
@@ -21,7 +27,14 @@ class DynamicAggregator(Aggregator):
     def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG, enable_tracker=False):
         super().__init__(subscriber, step, window, single_person, publisher, debug, log_lvl, enable_tracker)
         self.dynamic_skeletons : List[DynamicSkeleton] = []
-        self.s12 = Skeleton('COMETH/BODY12.xml')
+        cometh_dir = os.path.join(os.path.dirname(__file__), "COMETH")
+        cometh_package = os.path.join(cometh_dir, "COMETH")
+        self.s12 = Skeleton(os.path.join(cometh_package, "BODY12.xml"))
+        # Both supported revisions keep BODY15_constrained_3D in the Python
+        # package. Passing its path works with both APIs and preserves the
+        # aggregator's BODY12-to-BODY15 mapping; COCO_constrained_3D has a
+        # different keypoint order and is not a drop-in replacement here.
+        self.cometh_config = os.path.join(cometh_package, "BODY15_constrained_3D.xml")
         # mapping intended (need to be verified THOUROUGHLY) as found in dynamic skeleton
         # ['RKnee', 'LWrist', 'RHip', 'RShoulder',  'LElbow', 'LHip', 'RElbow', 'RWrist', 'LKnee', 'LShoulder', 'RAnkle', 'LAnkle']
         self.mapping = [14, 9, 12, 6,  7, 11, 8, 10, 13, 5, 16, 15]
@@ -37,6 +50,26 @@ class DynamicAggregator(Aggregator):
         self.timeout = GlobalOption.COMETH_TIMEOUT
         self.smoothing = GlobalOption.SMOOTHING_FACTOR
         self.delta_time = GlobalOption.COMETH_DELTA_TIME
+
+    def _new_dynamic_skeleton(self, name):
+        skeleton = DynamicSkeleton(
+            config=self.cometh_config,
+            name=name,
+            max_velocity=self.max_velocity,
+        )
+        # COMETH main leaves its keypoint positions uninitialized in __init__;
+        # remove_outlier_measurements() initializes them when the root is NaN.
+        # Use that existing initialization path instead of letting it index None.
+        if skeleton.keypoints_dict["Root"].pos is None:
+            pos = skeleton.correct(np.array(
+                skeleton._nimble.getJointWorldPositions(skeleton.joints)
+            )).reshape(-1, 3)
+            skeleton.s12_base.load_from_numpy(pos, skeleton.kps)
+            # COMETH main also removed the initial model-to-BODY12 copy. Restore
+            # it because estimate_scale() uses this skeleton before the first IK.
+            skeleton.skeleton_from_nimble.load_from_BODY12(skeleton.s12_base)
+            skeleton.keypoints_dict["Root"].pos = np.full(3, np.nan)
+        return skeleton
 
 
     # Function that fits the model to the measurements
@@ -72,7 +105,6 @@ class DynamicAggregator(Aggregator):
             return None
 
         timestamps = self.get_timestamps(curr_time_data)
-        print(timestamps)
         frame_ids = self.get_frame_ids(curr_time_data)
         skeletons = self.get_skeletons(curr_time_data)
         log.i(f"==== {len(timestamps)} frames ==== : Aggregation time step {self.curr_time} extracted: {timestamps}")
@@ -168,7 +200,7 @@ class DynamicAggregator(Aggregator):
                     # if i is fake model, while j is existing measurement -> create a new model and assign it
                     elif i >= len(self.dynamic_skeletons):
                         log.d("No valid model for measurement " + str(j))
-                        new_skeleton = DynamicSkeleton(name=self.name+1,max_velocity=self.max_velocity)
+                        new_skeleton = self._new_dynamic_skeleton(self.name+1)
                         self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.qpIK_problems = self.qpIK_problems
@@ -178,7 +210,7 @@ class DynamicAggregator(Aggregator):
                     # if the chosen model is real and the measure is not fake, but the score is too high -> create a new model to fit that
                     else:
                         log.d("Model " + str(self.dynamic_skeletons[i].name) + " cannot be paired with measurement " + str(j) + " (w=" + str(round(W[i,j],1)) + ")")
-                        new_skeleton = DynamicSkeleton(name=self.name+1,max_velocity=self.max_velocity)
+                        new_skeleton = self._new_dynamic_skeleton(self.name+1)
                         self.name +=1
                         new_skeleton.measurements.append(sk[j].person)
                         new_skeleton.qpIK_problems = self.qpIK_problems

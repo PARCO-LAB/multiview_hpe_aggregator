@@ -8,12 +8,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Multi-view 3D human pose aggregator for the ICE lab (OPERA/BeFine project). Edge nodes (Jetson + ZED) publish per-camera 3D skeletons over MQTT. This service fuses them into one set of world-frame skeletons and publishes them on Kafka (`opera_data_human_pose_aggregator`), which `befine-viewer` and the OPERA consumers read.
 
-Current work happens on branch `bevibe-aggregator`: a new aggregator that also uses the SMPL-X / Halpe26 keypoint topics from the new edge node (`ISTRUCTIONS.md` §3, §8). It is started from scratch and several fusion methods are compared on the Vicon and Panoptic benches. **The Kafka output format must stay unchanged**: `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`, with the 18-joint order of `util/constant.py: Joints`.
+`unify-main` combines the existing COMETH and standard aggregators with `bevibe_agg/`, the benchmark tools and their fixes. **The Kafka output format must stay unchanged**: `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`, with the 18-joint order of `util/constant.py: Joints`.
 
 ## Environment
 
 - Python 3.10 in the existing `.venv` (numba 0.56.4 added for the new aggregator's SMPL-X solver; it does not change numpy/scipy). Always use `.venv/bin/python`. Versions are pinned for COMETH (torch 1.13.1 CPU, nimblephysics 0.10.36, cvxpy 1.2.1, numpy 1.21.6, scipy 1.10.1, paho-mqtt 1.6.1). Other versions crash `DynamicSkeleton()` or break cvxpy. Use the `uv` recipe in `ISTRUCTIONS.md` §5 if the venv has to be rebuilt. `requirements.txt` is unpinned and is only used by the Dockerfiles.
-- `./COMETH` is a separate git clone that git ignores (`PARCO-LAB/COMETH`). It must stay at revision `a5593b0` (or `a30895c` to match production). Newer COMETH revisions do not work with this repo.
+- `./COMETH` is a separate git clone that git ignores (`PARCO-LAB/COMETH`). `physics_aggregator.py` supports both `a5593b0` and `origin/main` `66ea904`; the current code was measured with both. `a30895c` is the COMETH revision closest to production v6. Keep the `.venv` versions pinned.
 
 ## Commands
 
@@ -49,7 +49,7 @@ Docker images: `Dockerfile.ice.x86` is used for production (x86, on the ICE Kube
 
 The flow is: subscriber → aggregator loop → publisher. `multip_aggregator.py` wires the three together from an INI config (`[SUBSCRIBE-COMMUNICATION]` with `topic` as a JSON list, `[PUBLISH-COMMUNICATION]`, `[GENERAL] step-init/window`). CLI flags override the communicator types.
 
-- **Communicators** (`communication/`) share an informal interface, with no base class: `start()`, `event`, `get_skeletons_interval*()`, `get_first_timestamps()`, `publish()`, `set_config_options()`, `last_msg_timestamp`. The subscriber keeps one queue per topic of incoming `continuousState` messages. `MqttCommunication` and `KafkaCommunication` are the live ones. `BasicJsonCommunication` replays files offline for the `sync_*` scripts.
+- **Communicators** (`communication/`) share an informal interface, with no base class: `start()`, `event`, `get_skeletons_interval*()`, `get_first_timestamps()`, `publish()`, `set_config_options()`, `last_msg_timestamp`. MQTT has one queue per topic and its timestamp getter uses the same earliest-timestamp rule as `BasicJsonCommunication`. The current Kafka class is a publisher; it is not a consumer. `BasicJsonCommunication` replays files offline for the `sync_*` scripts.
 - **Aggregators** take the subscriber and publisher and run `loop()`:
   - `core.py: Aggregator` (`--aggregator standard`) takes the latest skeleton per queue, filters it by `VALID_BOXES`, then runs spatial fusion (`fusion/spatial_fusion.py`, distance clustering + median) and temporal fusion (`fusion/temporal_fusion.py`, tracking + EMA/filters).
   - `physics_aggregator.py: DynamicAggregator` (COMETH, the default and production choice) does per-camera Hungarian association to `DynamicSkeleton` models, removes outliers and below-floor points, then runs convex IK on a biomechanical model (`COMETH/BODY12.xml`, `bsm.osim`) using 12 of the 18 joints. It does not output the neck.
@@ -63,14 +63,16 @@ The flow is: subscriber → aggregator loop → publisher. `multip_aggregator.py
   - `bevibe_agg/body/` implements `fusion.method=body`: constrained skeleton fit, AMASS pose prior, Kalman filter and hand-pose prediction. `bevibe_agg.body.prior` provides `convert`, `train`, `hands-convert` and `hands-train`; source sequences are under `~/nas/dataset/AMASS` (SMPL-X neutral, stage II). The derived `.npz` files and converted AMASS data are research-only and must never be committed.
   - `bench/stress.py <bench> K` builds a K-times-replicated bench to test with many people.
   - Run it live with `AGGREGATOR=bevibe bench/run.sh ...`. Compare configurations offline with `.venv/bin/python bench/sweep.py 'label:fusion.method=median,...'` or `--grid methods|panoptic` (`--bench vicon 'panoptic*'` = every bench; `smplx=1` also scores the SMPL-X joints).
-- `tool/from_3d_to_25d.py` is the 2.5D republisher. Production runs the 2023 version of it from commit `117e047`, because the master copy no longer imports.
+- `tool/from_3d_to_25d.py` imports successfully. The bench still uses the 2023 copy from commit `117e047` so the production 2.5D conversion stays unchanged.
 
-## Known pitfalls (verified 2026-12-11, details in `ISTRUCTIONS.md` §4)
+## Known pitfalls and fixes (verified 2026-12-23, details in `ISTRUCTIONS.md` §4)
 
-- On `master`/HEAD the live MQTT path is broken. `core.py` and `physics_aggregator.py` call `get_skeletons_interval_timestamp`, which only `BasicJsonCommunication` implements. The last commit that works live is `346fd94` (production v6).
-- `util/GlobalOption.py` is set for Panoptic (`HEIGHT_AXIS = 1`, `ARROW_UP = -1`). The ICE, BeFine and Vicon worlds are **Z-up** (`HEIGHT_AXIS = 2`, `ARROW_UP = 1`). The wrong values make COMETH's floor filter drop points.
-- `ENABLE_PATCH_FOR_ICE` in `communication/mqtt_communication.py` is `False` in the code but was `True` in the production image: it subscribes to `<topic>/3d`, which bypasses the 2.5D republisher. It should become a config option.
-- `VALID_BOXES` and `KNOWN_CAMERA_POSITIONS` are hard-coded for `befine/jetsonzed0X` topics. Other topic names (e.g. the bench's `befine/nx4`) skip the box check.
+- MQTT live timestamp retrieval is implemented. The getter returns all queue heads matching the earliest available timestamp, matching `BasicJsonCommunication`.
+- The live default is Z-up. Set `[GENERAL] height-axis=1` and `arrow-up=-1` for Panoptic Y-down offline runs. `sync_*_aggregator.py` defaults to those Panoptic values and accepts overrides.
+- `[SUBSCRIBE-COMMUNICATION] topic-suffix` controls MQTT input topics. Empty means the configured topic as-is; `/3d` bypasses the 2.5D republisher. The old `ENABLE_PATCH_FOR_ICE` constant remains only as a backwards-compatible fallback.
+- COMETH `origin/main` removed its root `__init__.py` re-export and changed model setup. The aggregator imports `COMETH.COMETH` when needed, keeps the BODY15 XML order, and seeds `skeleton_from_nimble` before fitting. Pinned dependencies worked in live bench runs.
+- The standard path pads 16-joint inputs to 18 with NaNs before fusion and uses 18×3 empty arrays. Kafka output remains 18 joints.
+- `VALID_BOXES` and `KNOWN_CAMERA_POSITIONS` are still hard-coded for `befine/jetsonzed0X` topics. Other names (such as bench `befine/nx4`) skip the box check.
 - The publisher password is read with `[1:-1]` (it strips quotes), so it must be quoted in the INI.
 
 ## Rules

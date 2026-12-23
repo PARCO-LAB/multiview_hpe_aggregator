@@ -122,9 +122,9 @@ class Aggregator:
         
         spatial_fusion = SpatialFusion.run(skeletons_np, camera_positions, mode=GlobalOption.SpatialFusion.MODE)
         if(len(skeletons_np_squashed) == 0):
-            skeletons_np_squashed = np.empty(shape=[0, 16, 3])
+            skeletons_np_squashed = np.empty(shape=[0, 18, 3])
         if(len(spatial_fusion) == 0):
-            spatial_fusion = np.empty(shape=[0, 16, 3])
+            spatial_fusion = np.empty(shape=[0, 18, 3])
         else:
             spatial_fusion = np.array([s.person for s in spatial_fusion])
         spatial_fusion = np.append(spatial_fusion, skeletons_np_squashed, axis=0)

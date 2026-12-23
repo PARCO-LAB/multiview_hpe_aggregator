@@ -8,8 +8,8 @@ MINIMUM_POINTS_INSIDE_BOX = 1
 LANKLE_IDX=-1 # ICE Lab 13
 RANKLE_IDX=-2 # ICE Lab 14
 
-ARROW_UP = -1      # 1 if the height axis is pointing UP, -1 if it is pointing DOWN
-HEIGHT_AXIS = 1     # 0 for X, 1 for Y, 2 for Z
+ARROW_UP = 1       # 1 if the height axis is pointing UP, -1 if the height axis is pointing DOWN
+HEIGHT_AXIS = 2    # 0 for X, 1 for Y, 2 for Z
 
 INVALID_JOINTS = (
     Joints.NOSE,

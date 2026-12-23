@@ -30,7 +30,7 @@ def distance(s1: SkeletonSingle, s2: SkeletonSingle) -> float:
     if same_camera:
         return float('inf')
     
-    new_s = np.empty(shape=(16,3))
+    new_s = np.empty_like(s1.person)
     nan_s1 = np.isnan(s1.person)
     nan_s2 = np.isnan(s2.person)
 
@@ -108,7 +108,7 @@ class CustomClustering():
                 # merge skeleton!
                 pass
         for i, s in enumerate(new_labels):
-            self.labels_.extend([new_labels[i]]*16)
+            self.labels_.extend([s] * skeletons[i].person.shape[0])
         
         # perform another clustering on cleaner data!
         if(self.master):

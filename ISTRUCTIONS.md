@@ -121,14 +121,15 @@ Sulla precisione: i keypoint misurati del nuovo nodo hanno ~7 cm di errore media
 - `tool/from_3d_to_25d.py`: il republisher 2.5D. `tool/json_publisher*.py`: replay di vecchie registrazioni in un formato diverso (chiavi `people`, `i`, timestamp in ns); **non** legge i `lam_*.json`.
 - `bench/`: banchi di prova (sezione 6): `run.sh`, `replay.py`, `mosquitto.conf` comuni; `vicon/` (una persona, Vicon), `panoptic/` e `panoptic_<sequenza>/` (più persone, CMU Panoptic, sezione 6.4), ognuno con `cfg/` e `data/`; `panoptic_all.sh` (una configurazione su tutte le sequenze Panoptic); uscite in `bench/out/<banco>/` (ignorata da git). `deploy/chunked_push.py`: caricamento di immagini sul registry GitLab (sezione 7).
 
-### Problemi noti (verificati l'11-12-2026)
-1. **Su `master` il percorso live MQTT è rotto.** Dal commit `52078b8` (31-07-2024) `core.py` e `physics_aggregator.py` chiamano `subscriber.get_skeletons_interval_timestamp(...)`, che esiste solo in `BasicJsonCommunication`. `MqttCommunication` non ce l'ha, quindi con `--subscriber mqtt` il loop logga errori e non pubblica nulla. L'ultimo commit che funziona in live è `346fd94` (= produzione).
-2. **`master` è configurato per Panoptic, non per ICE.** `util/GlobalOption.py` ha `HEIGHT_AXIS = 1`, `ARROW_UP = -1` (Y verso il basso). Il mondo ICE/BeFine/Vicon ha **Z verso l'alto** (`HEIGHT_AXIS = 2`, `ARROW_UP = 1`). Con i valori di master il filtro "sotto il pavimento" in COMETH scarta punti a caso.
-3. **`ENABLE_PATCH_FOR_ICE`** è `False` nel codice e `True` nell'immagine di produzione. Va reso un'opzione di config, non una costante da cambiare a mano.
-4. **`tool/from_3d_to_25d.py` su `master` non parte** (`communication` non esporta più `JsonCommunication`). Il banco usa quello del commit `117e047`, uguale a quello dell'immagine di produzione.
-5. **`json_aggregator.py` (offline vecchio) è stale:** non è allineato a `core.py` e va in crash con `--publisher none`.
-6. **`VALID_BOXES` e `KNOWN_CAMERA_POSITIONS`** sono cablati per i topic `befine/jetsonzed0X`. Per altri dataset usa topic diversi (es. `befine/nx4`), così il controllo delle box viene saltato.
-7. COMETH non pubblica il collo (indice 15): nelle valutazioni conta 12 giunti invece di 13.
+### Problemi noti e correzioni in `unify-main` (verificati il 23-12-2026)
+1. **Percorso live MQTT:** corretto. `MqttCommunication.get_skeletons_interval_timestamp()` ora usa la stessa regola di `BasicJsonCommunication`: restituisce il messaggio più vecchio fra le teste delle code e rimuove i messaggi con timestamp uguale. COMETH e standard sono stati eseguiti live via MQTT sui banchi. `KafkaCommunication` è usato come publisher; la classe non implementa un consumer Kafka.
+2. **Assi:** il default è ora Z-up (`HEIGHT_AXIS=2`, `ARROW_UP=1`) per ICE, Vicon e i banchi live. `[GENERAL] height-axis` e `arrow-up` permettono override. Gli entry point offline `sync_*_aggregator.py` mantengono esplicitamente Y-down come default per gli esperimenti Panoptic e accettano override CLI.
+3. **Suffisso MQTT:** `[SUBSCRIBE-COMMUNICATION] topic-suffix` controlla il suffisso, default vuoto. `/3d` legge direttamente i dati raw del nodo. `ENABLE_PATCH_FOR_ICE` resta solo come fallback per i vecchi chiamanti; `bench/run.sh` usa il campo INI quando disponibile e conserva il `sed` per revisioni storiche.
+4. **Republisher 2.5D:** l'import in `tool/from_3d_to_25d.py` è corretto. Il banco continua a usare la copia del commit `117e047` per mantenere la conversione di produzione invariata.
+5. **Shape dello standard:** gli input da 16 giunti vengono completati a 18 con NaN e le fusioni vuote usano la forma 18×3, così l'uscita resta coerente con Kafka.
+6. **`json_aggregator.py` (offline vecchio) è stale:** non è allineato a `core.py` e va in crash con `--publisher none`.
+7. **`VALID_BOXES` e `KNOWN_CAMERA_POSITIONS`** sono cablati per i topic `befine/jetsonzed0X`. Per altri dataset usa topic diversi (es. `befine/nx4`), così il controllo delle box viene saltato.
+8. COMETH non pubblica il collo (indice 15): nelle valutazioni conta 12 giunti invece di 13.
 
 ---
 
@@ -145,13 +146,16 @@ uv pip install -p .venv/bin/python nimblephysics==0.10.36 cvxpy==1.2.1 numpy==1.
 uv pip install -p .venv/bin/python numba==0.56.4   # nuovo aggregatore, solver SMPL-X compilato (facoltativo)
 ```
 
-Il `.venv` è già creato e funziona. Con versioni diverse (es. nimblephysics recente) `DynamicSkeleton()` va in core dump.
+Il `.venv` è già creato e funziona con `a5593b0` e COMETH `origin/main` `66ea904`: i test di costruttore e fitting usano nimblephysics 0.10.36, cvxpy 1.2.1 e le altre versioni fissate. Non installare pacchetti nel venv condiviso senza prima ripetere la verifica; con altre versioni `DynamicSkeleton()` può andare in core dump.
 
-**COMETH**: `physics_aggregator.py` carica `COMETH/BODY12.xml` e importa `from COMETH import ...` dalla cartella `./COMETH`. Le revisioni recenti di COMETH (2026) hanno cambiato struttura e **non funzionano** con questo repo. Revisioni utili:
-- `a5593b0` (gennaio 2025): compatibile con `master`, è quella attualmente in checkout;
-- `a30895c` (30-07-2024): la più vicina all'immagine di produzione v6.
+**COMETH**: `physics_aggregator.py` supporta entrambe le API. `a5593b0` re-esporta le classi dal root del clone; `origin/main` `66ea904` sposta il package Python in `COMETH/COMETH`, rimuove il re-export root, cambia i nomi predefiniti dei config in stem, rinomina `body_dict` in `bodies_name_translated` e usa `.matrix()` per le trasformazioni Nimble. `BODY15_constrained_3D.xml` resta nel package ed è scelto per mantenere l'ordine BODY12/BODY15 dell'aggregatore; il nuovo `COCO_constrained_3D.xml` ha un ordine diverso. L'adattatore ripristina anche la copia iniziale del modello Nimble necessaria a `estimate_scale()` nella nuova API. `parameters.py` è spostato da `utils/` a `COMETH/parameters.py`; i limiti `Q_LOWER_BOUND`, `Q_UPPER_BOUND` e `QDOT_*` hanno la stessa forma usata dall'aggregatore. `BODY12.xml` corregge il bone del polso destro da `RElbow` a `RRadius`; il file `bsm.osim` resta disponibile e `bsm_upper.osim` è aggiunto.
 
-`git -C COMETH checkout <rev>`.
+Revisioni verificate:
+- `66ea904` (`origin/main`, marzo 2026): funziona con l'adattatore di `unify-main` e il venv fissato;
+- `a5593b0` (gennaio 2025): compatibile con l'API precedente;
+- `a30895c` (30-07-2024): revisione vicina all'immagine di produzione v6.
+
+`git -C COMETH switch --detach <rev>`. I Dockerfile `Dockerfile.ice.x86`, `Dockerfile.x86` e `Dockerfile.arm` non clonano né fissano COMETH: copiano il build context. Per un'immagine riproducibile, il context deve contenere il clone COMETH alla revisione verificata. Nessuna immagine è stata costruita in questo lavoro.
 
 ---
 
@@ -203,7 +207,7 @@ $R vicon wip-smplx $NEW $EXTRA
 
 `run.sh` fa questo:
 1. avvia mosquitto in Docker (`eclipse-mosquitto:2`, network host);
-2. avvia un republisher per camera (codice del 2023) e l'aggregatore, da una copia della revisione scelta, con `COMETH` collegato. Se la revisione ha `util/GlobalOption.py` con `HEIGHT_AXIS`/`ARROW_UP` (solo `master`), la copia viene messa a Z verso l'alto: entrambi i banchi usano un mondo in metri, Z verso l'alto, pavimento a z = 0;
+2. avvia un republisher per camera (codice del 2023) e l'aggregatore, da una copia della revisione scelta, con `COMETH` collegato. Genera una copia INI impostando `topic-suffix` da `RAW3D` e gli assi Z-up per i banchi live. Nelle revisioni vecchie applica ancora il `sed` a `ENABLE_PATCH_FOR_ICE` e agli assi;
 3. ripubblica le registrazioni al ritmo originale (`replay.py`, ~30 s). I file con un solo oggetto JSON (`meta`) vengono pubblicati una volta, retained, prima del flusso, come fa il nodo all'avvio;
 4. registra `befine/aggregated` in `bench/out/<banco>/<label>_agg.jsonl`; log nella stessa cartella.
 
@@ -280,6 +284,18 @@ $R panoptic wip-new $NEW                               # working tree
 - **COMETH v6 non regge il tempo reale con 3 persone:** in 60 s pubblica ~280 messaggi (~160 con persone) contro ~700 dell'aggregatore 2023, e logga `'NoneType' object is not iterable` a ogni finestra persa. Con `--max-dt 300` la recall sale all'86%, ma l'errore resta 17,6 cm e i cambi di ID 107: non è solo la frequenza. Il carico dipende dalla CPU: parco06 ha 8 core; la CPU del cluster ICE non è nota.
 - I vecchi risultati offline in `panoptic-toolbox/results/*.csv` (HOTA, 2024-25: COMETH meglio di befine) vengono da script offline (`sync_*_aggregator.py`) e da un'altra metrica. Non sono confrontabili con questo banco, che gira in tempo reale come in produzione.
 - La GT Panoptic è OpenPose triangolato, non marker: l'errore assoluto non è confrontabile col Vicon, i confronti fra metodi sì.
+
+**Confronto live `unify-main` (23-12-2026, input raw `/3d`; Vicon: 2 run per a–c, 1 per d–e; haggling: 1 run):**
+
+| Caso | Catena | Vicon mediano | Vicon PCK@10 | Haggling DetRe | DetPr | Cambi ID | MOTA | Mediano haggling |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| (a) | v6 `346fd94` + COMETH `a30895c` | 10,2 cm | 49% | 42% | 97% | 120 | 38% | 13,9 cm |
+| (b) | `unify-main` + COMETH `a5593b0` | 13,0 cm | 33% | 12% | 100% | 0 | 12% | 6,7 cm |
+| (c) | `unify-main` + COMETH `origin/main` `66ea904` | 13,0 cm | 33% | 12% | 100% | 0 | 12% | 6,8 cm |
+| (d) | `unify-main`, standard | 7,3 cm | 63% | 11% | 100% | 148 | 8% | 5,0 cm |
+| (e) | `bevibe_agg` working tree | 5,9 cm | 79% | 97% | 99% | 0 | 96% | 3,5 cm |
+
+DetRe bassa per COMETH e standard corrisponde a recall ridotta, anche se l'errore sui match rimasti è basso; COMETH `origin/main` ha pubblicato 929 messaggi e `a5593b0` 944, ma entrambi hanno DetRe 12%. `bevibe_agg` ha pubblicato 1.787 messaggi e conserva le prestazioni precedenti. Il test non include tutte le altre sequenze Panoptic; la misura live varia con il carico della macchina.
 
 #### Altre sequenze Panoptic (`bench/panoptic_<sequenza>/`)
 

@@ -9,14 +9,14 @@
 # The camera files are old-format recordings, published on befine/<camera>/3d. Extra topic=file pairs are passed to
 # replay.py as they are, e.g. the SMPL-X streams of format=both (see <bench>/data/README.md):
 #   befine/nx4/3d/smplx=bench/vicon/data/nx4_s0_lift_smplx.json befine/nx4/3d/meta=bench/vicon/data/nx4_meta.json ...
-# Both benches use a world in metres with Z up and the floor at z = 0: in revisions that have util/GlobalOption.py
-# HEIGHT_AXIS/ARROW_UP (master is set for the old Y-down Panoptic world) the copy is set to Z up.
+# Both live benches use a world in metres with Z up and the floor at z = 0. The generated INI sets height-axis=2 and
+# arrow-up=1 when supported; the sed below keeps older revisions working too.
 #
 # Env: REV=<git rev> runs that commit (default: the working tree, uncommitted changes included); production
 #        befine-aggregator:v6 = REV=346fd94 RAW3D=1.
-#      RAW3D=1 sets ENABLE_PATCH_FOR_ICE=True in communication/mqtt_communication.py, as in the production image:
-#        the aggregator reads <topic>/3d (raw edge output) and the 2.5D republisher is bypassed. RAW3D=0 (default)
-#        reads <topic>, i.e. the republisher output.
+#      RAW3D=1 sets topic-suffix=/3d in the generated INI when supported, and patches ENABLE_PATCH_FOR_ICE in older
+#        revisions: the aggregator reads raw edge output and bypasses the 2.5D republisher. RAW3D=0 reads <topic>,
+#        i.e. the republisher output.
 #      CONVERT=true|false 2.5D conversion in the republisher (default true), only matters with RAW3D=0.
 #      AGGREGATOR=bevibe runs the new aggregator (bevibe_aggregator.py, AGG_ARGS e.g. "--set fusion.method=median");
 #      AGGREGATOR=cometh|standard (default: the revision's own default, cometh since 2024 as in production; the 2023
@@ -37,6 +37,19 @@ mapfile -t CAMS < "$CFG/cameras"
 [ $# -ge ${#CAMS[@]} ] || { echo "need ${#CAMS[@]} recordings (${CAMS[*]})" >&2; exit 2; }
 OUT=$B/out/$BENCH
 mkdir -p "$OUT"
+AGG_INI=$OUT/${LABEL}_aggregator.ini
+cp "$CFG/aggregator.ini" "$AGG_INI"
+TOPIC_SUFFIX=$([ "${RAW3D:-0}" = 1 ] && printf '/3d' || true)
+if rg -q '^topic-suffix=' "$AGG_INI"; then
+    sed -i "s|^topic-suffix=.*|topic-suffix=$TOPIC_SUFFIX|" "$AGG_INI"
+else
+    sed -i "/^\[SUBSCRIBE-COMMUNICATION\]/a topic-suffix=$TOPIC_SUFFIX" "$AGG_INI"
+fi
+if rg -q '^height-axis=' "$AGG_INI"; then
+    sed -i -e 's/^height-axis=.*/height-axis=2/' -e 's/^arrow-up=.*/arrow-up=1/' "$AGG_INI"
+else
+    sed -i "/^\[GENERAL\]/a height-axis=2\narrow-up=1" "$AGG_INI"
+fi
 docker rm -f bench-mqtt bench-agg >/dev/null 2>&1 || true
 docker run -d --rm --name bench-mqtt --network host -v "$B/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
     eclipse-mosquitto:2 >/dev/null
@@ -89,7 +102,7 @@ if [ -z "${IMAGE:-}" ]; then
     AGG=$OUT/agg-$LABEL
     rm -rf "$AGG" && mkdir -p "$AGG"
     if [ -n "${REV:-}" ]; then git -C "$REPO" archive "$REV" | tar -x -C "$AGG"
-    else rsync -a --exclude .git --exclude .venv --exclude bench --exclude COMETH "$REPO/" "$AGG/"; fi
+    else rsync -a --exclude .git --exclude .venv --exclude bench --exclude COMETH --exclude COMETH_HANDOFF.md "$REPO/" "$AGG/"; fi
     ln -s "$REPO/COMETH" "$AGG/COMETH"
     sed -i "s/^ENABLE_PATCH_FOR_ICE = .*/ENABLE_PATCH_FOR_ICE = $([ "${RAW3D:-0}" = 1 ] && echo True || echo False)/" \
         "$AGG/communication/mqtt_communication.py"
@@ -101,10 +114,10 @@ if [ -z "${IMAGE:-}" ]; then
         # Compile the numba SMPL-X solver first (cached: ~30 s the first time for this copy, then 0.1 s), so the
         # aggregator does not miss the start of the replay.
         (cd "$AGG" && "$PY" -m bevibe_agg.smplx.ik_numba) > "$OUT/${LABEL}_numba.log" 2>&1 || true
-        (cd "$AGG" && exec "$PY" bevibe_aggregator.py --config "$CFG/aggregator.ini" --log INFO ${AGG_ARGS:-}) \
+        (cd "$AGG" && exec "$PY" bevibe_aggregator.py --config "$AGG_INI" --log INFO ${AGG_ARGS:-}) \
             > "$OUT/${LABEL}_aggregator.log" 2>&1 &
     else
-        (cd "$AGG" && exec "$PY" multip_aggregator.py --config "$CFG/aggregator.ini" --subscriber mqtt --log ERROR \
+        (cd "$AGG" && exec "$PY" multip_aggregator.py --config "$AGG_INI" --subscriber mqtt --log ERROR \
             ${AGGREGATOR:+--aggregator "$AGGREGATOR"} ${AGG_ARGS:-}) > "$OUT/${LABEL}_aggregator.log" 2>&1 &
     fi
     PIDS+=($!)
@@ -113,10 +126,10 @@ elif [ "${AGGREGATOR:-}" = bevibe ]; then
     # config on /mnt/nas/config.ini and the pod limits of 80_befine_aggregator.yml (1 CPU, 2000 MiB);
     # AGG_ARGS (e.g. "--set smplx-model=/opt/smplx/SMPLX_NEUTRAL.npz") are appended to that CMD
     docker run -d --rm --name bench-agg --network host --cpus 1 --memory 2000m \
-        -v "$CFG/aggregator.ini:/mnt/nas/config.ini:ro" "$IMAGE" \
+        -v "$AGG_INI:/mnt/nas/config.ini:ro" "$IMAGE" \
         ${AGG_ARGS:+python3 bevibe_aggregator.py --config /mnt/nas/config.ini --log INFO $AGG_ARGS} >/dev/null
 else
-    docker run -d --rm --name bench-agg --network host -v "$CFG/aggregator.ini:/mnt/nas/config.ini:ro" "$IMAGE" \
+    docker run -d --rm --name bench-agg --network host -v "$AGG_INI:/mnt/nas/config.ini:ro" "$IMAGE" \
         python3 multip_aggregator.py --config /mnt/nas/config.ini --subscriber mqtt --log ERROR ${AGG_ARGS:-} >/dev/null
 fi
 sleep 15   # torch + nimblephysics import

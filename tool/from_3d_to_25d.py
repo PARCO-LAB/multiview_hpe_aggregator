@@ -7,9 +7,9 @@ import logging
 import traceback
 
 import sys
-# HORRIBLE HACK, but need to get modules to work
-sys.path.insert(1, os.path.join(sys.path[0], '..'))
-from communication import JsonCommunication, KafkaCommunication, MqttCommunication
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from communication import KafkaCommunication, MqttCommunication
 from util import Log
 from util import GracefulKiller
 

@@ -32,13 +32,16 @@ KNOWN_CAMERA_POSITIONS = {
     "befine/jetsonzed09": [8.29699236830761,-4.44405131403057,3.13516779540874]
 }
 
+# Kept for older callers and the historical bench revisions. New callers should
+# configure topic_suffix explicitly through [SUBSCRIBE-COMMUNICATION].
 ENABLE_PATCH_FOR_ICE = False
 
 class MqttCommunication:
     def __init__(self, topics, uri, port=1883, auth=None, client_id="", username="", password="", publish_topic="", analysis=False, log_lvl=logging.DEBUG,
-                 protocol=None, sasl_mechanism=None): # these last two line to be adherent with KAFKA
+                 protocol=None, sasl_mechanism=None, topic_suffix=None): # these last two line to be adherent with KAFKA
         log.set_level(log_lvl)
         self.fn_onmessage = None
+        self.topic_suffix = ("/3d" if ENABLE_PATCH_FOR_ICE else "") if topic_suffix is None else topic_suffix
         
         self.mqttc = mqtt.Client(client_id)
         self.mqttc.on_message = self.on_message
@@ -48,14 +51,10 @@ class MqttCommunication:
         self.mqttc.on_log = self.on_log
         self.mqttc.username_pw_set(username=username, password=password)
         
-        if ENABLE_PATCH_FOR_ICE:    
-            self.subscribe_topics = [
-            (t[0] + '/3d', t[1])
-            for t in topics] if topics is not None else None
-        else:
-            self.subscribe_topics = [
-            (t[0], t[1])
-            for t in topics] if topics is not None else None
+        self.subscribe_topics = [
+            (t[0] + self.topic_suffix, t[1])
+            for t in topics
+        ] if topics is not None else None
         self.mqttc.connect(uri, port)
         self.publish_topic = publish_topic
 
@@ -66,7 +65,7 @@ class MqttCommunication:
         self.queues = []
         self.received_pdus = []
         for i, (t_old, _) in enumerate(topics or []):
-            topic_to_connect = t_old + ('/3d' if ENABLE_PATCH_FOR_ICE else '')
+            topic_to_connect = t_old + self.topic_suffix
             t = topic_to_connect
             self.topics[t] = i
             self.topics_from_idx[i] = t
@@ -87,6 +86,7 @@ class MqttCommunication:
         self.config_path = None
 
         self.event = threading.Event()
+        self.queue_lock = threading.Lock()
 
     def set_config_options(self, core, t, default_config_path=None):
         self.mqttc.subscribe(t)
@@ -116,17 +116,28 @@ class MqttCommunication:
 
     def get_skeletons_interval(self, time, error) -> Queues:
         ret = dict()
-        for i, q in enumerate(self.queues):
-            queue_name = self.topics_from_idx[i]
-            # q_ret = [i for i in q
-            #          if KEY_MESSAGE in i and time - error <= i[KEY_MESSAGE] <= time + error]
-            q_ret = [i for i in q
-                     if KEY_MESSAGE in i]
-            if q_ret:
-                # pick only the last message, we assume it is sorted by timestamp!
-                ret[(queue_name,i)] = [q_ret[-1]]
-                # delete all the messages read!
-                del q[:q.index(q_ret[-1]) + 1]
+        with self.queue_lock:
+            for i, q in enumerate(self.queues):
+                queue_name = self.topics_from_idx[i]
+                q_ret = [message for message in q if KEY_MESSAGE in message]
+                if q_ret:
+                    # pick only the last message, we assume it is sorted by timestamp!
+                    ret[(queue_name,i)] = [q_ret[-1]]
+                    # delete all the messages read!
+                    del q[:q.index(q_ret[-1]) + 1]
+        return ret
+
+    def get_skeletons_interval_timestamp(self, time, error) -> Queues:
+        """Return the earliest queued timestamp, matching BasicJsonCommunication."""
+        ret = dict()
+        with self.queue_lock:
+            available = [q[0][KEY_MESSAGE] for q in self.queues if q and KEY_MESSAGE in q[0]]
+            if not available:
+                return ret
+            min_ts = min(available)
+            for i, q in enumerate(self.queues):
+                if q and KEY_MESSAGE in q[0] and q[0][KEY_MESSAGE] == min_ts:
+                    ret[(self.topics_from_idx[i], i)] = [q.pop(0)]
         return ret
 
     def get_first_timestamps(self):
@@ -169,8 +180,9 @@ class MqttCommunication:
         
         if topic in self.topics:
             topic_idx = self.topics[topic]
-            self.queues[topic_idx].append(m_in)
-            self.received_pdus[topic_idx] += 1
+            with self.queue_lock:
+                self.queues[topic_idx].append(m_in)
+                self.received_pdus[topic_idx] += 1
 
             latency = (t - self.prev_times[topic_idx]) * 1e-6
             self.last_latency = latency

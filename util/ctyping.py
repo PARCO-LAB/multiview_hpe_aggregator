@@ -48,6 +48,9 @@ class SkeletonSingle:
         # this is a temporary fix because an error on the republisher 2.5D
         if self.person.shape[0] > 18:
             self.person = self.person[:18,:]
+        elif self.person.shape[0] < 18:
+            padding = np.full((18 - self.person.shape[0], self.person.shape[1]), np.nan)
+            self.person = np.concatenate((self.person, padding), axis=0)
         self.person[GlobalOption.INVALID_JOINTS, :] = np.nan
         self.queues = queues
         self.queues_s = queues_s

@@ -9,7 +9,7 @@ from core import Aggregator
 # from communication import JsonCommunication, KafkaCommunication, MqttCommunication, BasicJsonCommunication
 from communication import BasicJsonCommunication
 from physics_aggregator import DynamicAggregator
-from util import Log
+from util import Log, GlobalOption
 
 from tap import Tap
 class ArgumentParser(Tap):
@@ -23,6 +23,10 @@ class ArgumentParser(Tap):
     """path to configuration file with all settings"""
     output: str = "aggregator.json"
     """Output path for aggregator data"""
+    height_axis: int = 1
+    """Height axis for offline Panoptic data (Y by default)."""
+    arrow_up: int = -1
+    """Direction of the vertical axis for offline Panoptic data."""
 
 parser = ArgumentParser()
 args = parser.parse_args()
@@ -46,6 +50,8 @@ class FakePublisher:
         pass
 
 def main():
+    GlobalOption.HEIGHT_AXIS = args.height_axis
+    GlobalOption.ARROW_UP = args.arrow_up
     # Handle args
     log_lvl = getattr(logging, args.log, logging.DEBUG)
     log.set_level(log_lvl)
