@@ -23,6 +23,8 @@ import os
 log = Log(__name__, enable_console=True, enable_file=False)
 
 class DynamicAggregator(Aggregator):
+
+    RHIP, LHIP, RANKLE, LANKLE = 2, 5, 10, 11 # indices in self.mapping, and so in the pose of the models
     
     def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG, enable_tracker=False):
         super().__init__(subscriber, step, window, single_person, publisher, debug, log_lvl, enable_tracker)
@@ -73,9 +75,12 @@ class DynamicAggregator(Aggregator):
             skeleton.keypoints_dict["Root"].pos = np.full(3, np.nan)
         skeleton.qpIK_problems = self.qpIK_problems
         skeleton.cameras = set()    # cameras that measured the model in the current step
+        skeleton.measurement_cameras = [] # and the camera of each measurement
         skeleton.hits = 0           # steps with at least one measurement
+        skeleton.plausible_hits = 0 # of which the last ones in a row with a plausible pose
         skeleton.confirmed = False  # only confirmed models are published
         skeleton.pose = None        # its joints (joints x 3) after the last fit, None before the first one
+        skeleton.spread = np.zeros((3,3)) # how far the wrong depths of its cameras may have moved it, see depth_spread()
         return skeleton
 
     def _add_model(self, measurement, camera):
@@ -83,6 +88,7 @@ class DynamicAggregator(Aggregator):
         model = self._new_dynamic_skeleton(self.name)
         model.measurements.append(measurement)
         model.cameras.add(camera)
+        model.measurement_cameras.append(camera)
         self.dynamic_skeletons.append(model)
         return model
 
@@ -178,6 +184,7 @@ class DynamicAggregator(Aggregator):
         for s in self.dynamic_skeletons:
             s.measurements = []
             s.cameras = set()
+            s.measurement_cameras = []
         self.dynamic_skeletons = [s for s in self.dynamic_skeletons
                                   if now - s.timestamp <= min(s.hits*self.delta_time, self.timeout)]
 
@@ -189,9 +196,11 @@ class DynamicAggregator(Aggregator):
             log.d(f"Aggregating {len(sk)} measurements from camera {cam} on {len(models)} models")
             # Each row is a model, each column a new measurement
             W = np.full((len(models), len(sk)), np.nan)
-            for j, model in enumerate(models):
-                for i, measured in enumerate(sk):
-                    W[j,i] = self.calculate_hungarian_weight(measured, model)
+            for i, measured in enumerate(sk):
+                joints = np.array(measured.person, dtype=float)[self.mapping,:]
+                spread = self.depth_spread(cam, joints)
+                for j, model in enumerate(models):
+                    W[j,i] = self.calculate_hungarian_weight(joints, spread, model)
             # All the pairs over the threshold cost the same: none of them is accepted
             W = np.where(W <= self.lsa_treshold, W, self.lsa_treshold + 1)
             paired = {i: models[j] for j, i in zip(*linear_sum_assignment(W)) if W[j,i] <= self.lsa_treshold}
@@ -204,6 +213,7 @@ class DynamicAggregator(Aggregator):
                 else:
                     model.measurements.append(measured.person)
                     model.cameras.add(cam)
+                    model.measurement_cameras.append(cam)
                 measured.queues[0] = model.name
         stop = time.time()
         log.d("Time elapsed for hungarian:"+str(stop-start))
@@ -225,9 +235,6 @@ class DynamicAggregator(Aggregator):
                 s.last_timestamp = s.timestamp
                 s.timestamp = now
                 s.hits += 1
-                # A person is believed when two cameras agree, or when the same camera keeps seeing it
-                if len(s.cameras) >= 2 or s.hits >= GlobalOption.COMETH_MIN_HITS:
-                    s.confirmed = True
 
         # Move sequentially the model towards the measurements assigned
         for sk in self.dynamic_skeletons:
@@ -235,6 +242,8 @@ class DynamicAggregator(Aggregator):
             if sk.measurements:
                 dt = float((sk.timestamp-sk.last_timestamp)/1000) if sk.last_timestamp != 0 else self.delta_time
                 self.fit_model(sk,dt=dt)
+                self.confirm(sk)
+                self.update_spread(sk)
 
         self.merge_duplicates()
         
@@ -281,26 +290,65 @@ class DynamicAggregator(Aggregator):
         
         return curr_data
 
-    def calculate_hungarian_weight(self, s_measured : Skeleton_agg, s_model : DynamicSkeleton) -> float:
-        """Median distance between the joints of the measurement and of the model, NaN if they share too few."""
-        measured = np.array(s_measured.person, dtype=float)[self.mapping,:]
+    def calculate_hungarian_weight(self, measured, spread, s_model : DynamicSkeleton) -> float:
+        """
+        Median distance between the joints of the measurement and of the model, NaN if they share too few. A camera is
+        precise across its rays, much less along them: a distance that a wrong depth can explain counts less.
+
+        :param measured: joints of the measurement (joints x 3)
+        :param spread: their depth_spread()
+        """
         if s_model.pose is not None:
-            return self.median_joint_distance(s_model.pose, measured)
+            return self.median_joint_distance(s_model.pose, measured, spread + s_model.spread)
         # The model is new and not fitted yet: compare with the measurements the other cameras gave it in this step
-        distances = [self.median_joint_distance(m[self.mapping,:], measured) for m in s_model.measurements]
+        distances = [self.median_joint_distance(m[self.mapping,:], measured, spread + self.depth_spread(c, m[self.mapping,:]))
+                     for m, c in zip(s_model.measurements, s_model.measurement_cameras)]
         return min((d for d in distances if not np.isnan(d)), default=np.nan)
+
+    def depth_spread(self, camera, joints):
+        """
+        Covariance (3x3) of the position of a person due to the error on the distance from the camera, relative to the
+        square of the other errors (see COMETH_DEPTH_TOLERANCE). Zero if the position of the camera is not known.
+        """
+        position = self.subscriber.camera_positions.get(camera)
+        if position is None:
+            return np.zeros((3,3))
+        ray = joints[~np.isnan(joints[:,0])].mean(axis=0) - np.asarray(position, dtype=float)
+        return GlobalOption.COMETH_DEPTH_TOLERANCE**2 * np.outer(ray, ray)
+
+    def update_spread(self, s : DynamicSkeleton):
+        """The model is the mean of its cameras: so is its error, and the errors of the cameras are independent."""
+        s.spread = sum(self.depth_spread(c, s.pose) for c in s.cameras) / len(s.cameras)**2
+
+    def confirm(self, s : DynamicSkeleton):
+        """
+        Decides whether a new model is a person, to publish it: at once if two cameras agree, after COMETH_MIN_HITS steps
+        in a row if one camera sees it. False detections and wrong depths give people floating in the air or sunk into the
+        floor: they are not believed. A confirmed model stays so, whatever its pose (a person may fall or lie down).
+        """
+        if s.confirmed or s.pose is None:
+            return
+        height = GlobalOption.ARROW_UP * s.pose[:,GlobalOption.HEIGHT_AXIS]
+        pelvis = (height[self.LHIP] + height[self.RHIP]) / 2
+        ankle = min(height[self.LANKLE], height[self.RANKLE])
+        floating = pelvis > GlobalOption.COMETH_MAX_HEIGHT_PELVIS or ankle > GlobalOption.COMETH_MAX_HEIGHT_ANKLE
+        plausible = not floating and pelvis > GlobalOption.COMETH_MIN_HEIGHT_PELVIS
+        s.plausible_hits = s.plausible_hits + 1 if plausible else 0
+        s.confirmed = (len(s.cameras) >= 2 and not floating) or s.plausible_hits >= GlobalOption.COMETH_MIN_HITS
 
     def merge_duplicates(self):
         """
         Two models closer than COMETH_MERGE_DISTANCE are the same person, unless a camera measured both of them in
-        this step. The confirmed one stays, or the oldest.
+        this step and they are not in the same place (COMETH_SAME_DISTANCE). The confirmed one stays, or the oldest.
         """
+        def same_person(s, k):
+            if s.cameras & k.cameras:
+                return self.median_joint_distance(s.pose, k.pose) < GlobalOption.COMETH_SAME_DISTANCE
+            return self.median_joint_distance(s.pose, k.pose, s.spread + k.spread) < GlobalOption.COMETH_MERGE_DISTANCE
+
         kept = []
         for s in sorted(self.dynamic_skeletons, key=lambda s: (not s.confirmed, s.name)):
-            if s.pose is not None and any(
-                    not (s.cameras & k.cameras)
-                    and self.median_joint_distance(s.pose, k.pose) < GlobalOption.COMETH_MERGE_DISTANCE
-                    for k in kept if k.pose is not None):
+            if s.pose is not None and any(same_person(s, k) for k in kept if k.pose is not None):
                 log.d(f"Model {s.name} removed: duplicate")
                 continue
             kept.append(s)
@@ -325,7 +373,9 @@ class DynamicAggregator(Aggregator):
                 mat[seen[np.argmax(np.linalg.norm(mat[seen,kp] - pos[kp], axis=1))],kp] = np.nan
 
     @staticmethod
-    def median_joint_distance(A, B, min_joints=3):
-        d = np.sqrt(((A - B)**2).sum(axis=1))
+    def median_joint_distance(A, B, spread=None, min_joints=3):
+        """With a spread (3x3), the distances along its directions are divided by sqrt(1 + spread)."""
+        d = A - B
+        d = np.sqrt((d**2).sum(axis=1) if spread is None else ((d @ np.linalg.inv(np.eye(3) + spread)) * d).sum(axis=1))
         d = d[~np.isnan(d)]
         return float(np.median(d)) if len(d) >= min_joints else np.nan

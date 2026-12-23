@@ -75,8 +75,14 @@ MAXIMUM_HEIGHT_ANKLE = 0.9  #in ICE Lab
 
 MAXIMUM_VELOCITY = 5.0 # None in ICE Lab
 LSA_TRESHOLD = 0.5 # m, median joint distance to assign a measurement to a model
+COMETH_DEPTH_TOLERANCE = 0.5 # 1/m, how much less a distance along the ray of a camera counts, per metre from the camera (0: never)
 COMETH_DELTA_TIME = 100 # ms
 COMETH_TIMEOUT = 500 # ms
-COMETH_MIN_HITS = 3 # steps to publish a new model seen by one camera only (two cameras: at once)
+COMETH_MIN_HITS = 3 # plausible steps in a row to publish a new model seen by one camera only (two cameras: at once)
+# Heights above the floor (m) of a plausible new person. They only decide when a model starts to be published
+COMETH_MIN_HEIGHT_PELVIS = 0.35 # one camera only: with two, a person already crouching or sitting on the floor is accepted
+COMETH_MAX_HEIGHT_PELVIS = 1.25
+COMETH_MAX_HEIGHT_ANKLE = 0.5   # of the lower ankle
 COMETH_MERGE_DISTANCE = 0.25 # m, median joint distance under which two models are the same person
+COMETH_SAME_DISTANCE = 0.1 # m, the same, even if one camera measured both: it detected the person twice
 COMETH_MAX_DISAGREEMENT = 0.15 # m, distance of a joint from the median of the cameras to discard it

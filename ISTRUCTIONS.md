@@ -111,7 +111,7 @@ Sulla precisione: i keypoint misurati del nuovo nodo hanno ~7 cm di errore media
   6. pubblica `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`.
 - `physics_aggregator.py`, classe `DynamicAggregator`, cioè COMETH:
   1. per ogni camera associa le misure ai modelli `DynamicSkeleton` con l'ungherese (distanza mediana dei giunti, soglia `LSA_TRESHOLD`);
-  2. crea un modello nuovo per ogni misura non associata e cancella i modelli dopo `COMETH_TIMEOUT`. Un modello nuovo si pubblica solo se lo vedono due camere, o una per `COMETH_MIN_HITS` passi; i doppioni entro `COMETH_MERGE_DISTANCE` vengono fusi, salvo che una camera li abbia visti entrambi nello stesso passo;
+  2. crea un modello nuovo per ogni misura non associata e cancella i modelli dopo `COMETH_TIMEOUT`. L'errore di distanza della camera conta meno lungo il suo raggio (`COMETH_DEPTH_TOLERANCE`, sezione 6.7). Un modello nuovo si pubblica se lo vedono due camere, o una per `COMETH_MIN_HITS` passi con una posa plausibile (altezza di bacino e caviglie); i doppioni entro `COMETH_MERGE_DISTANCE` vengono fusi, salvo che una camera li abbia visti entrambi nello stesso passo a più di `COMETH_SAME_DISTANCE`;
   3. scarta i punti sotto il pavimento e i giunti su cui una camera non concorda con le altre (`COMETH_MAX_DISAGREEMENT`);
   4. `fit_model`: IK convessa su un modello biomeccanico (`nimblephysics`, più il solver `COMETH/qp_solver.py` compilato con numba dal branch COMETH `fix-qpik`, `cvxpy` nelle revisioni precedenti; file `COMETH/bsm.osim`, `BODY12/BODY15*.xml`), usando solo 12 dei 18 punti (`self.mapping`);
   5. pubblica nello stesso formato `con`, senza il collo.
@@ -399,7 +399,7 @@ Primi risultati, offline con tempo ideale (errore mediano / medio, cm). "Prototi
 | `vitpose` (ViTPose-B, riquadri di yolo26s) | transformer | camera | 5,6 cm; 92% |
 | `multihmr` (Multi-HMR 672-S) | modello SMPL-X | stimata dall'immagine | 19,1 cm; 83% |
 
-`yolo26s` e `vitpose` passano dallo stesso `lifting.py` del nodo edge, con gli stessi parametri. Generate per `vicon`, `panoptic` (haggling), `panoptic_160422_ultimatum1` e `panoptic_161029_sports1`. Ultralytics è AGPL-3.0: per un banco va bene, prima di metterlo in produzione va controllata la licenza.
+`yolo26s` e `vitpose` passano dallo stesso `lifting.py` del nodo edge, con gli stessi parametri. Generate per `vicon`, `panoptic` (haggling), `panoptic_160422_ultimatum1` e `panoptic_161029_sports1`. Ultralytics è AGPL-3.0; anche la produzione ICE è ricerca accademica, quindi non è un ostacolo di per sé.
 
 ```bash
 RAW3D=1 BENCHES=panoptic bench/panoptic_all.sh <label> yolo26s                                  # live
@@ -426,11 +426,43 @@ Errore mediano / medio in cm, offline (haggling e Vicon interi, ultimatum1 e spo
 | sports1, `vitpose` | 5,4 / 6,4 | 4,5 / 4,9 | 4,7 / 5,4 |
 
 - **Precisione dei giunti:** con le reti che usano la profondità la classifica fra i motori non cambia. Il prototipo dà la mediana e, tolto un caso, la media più basse.
-- **Persone in più (DetPr):** con COMETH su haggling 99% (`new`), 84% (`yolo26s`), 78% (`vitpose`); su ultimatum1 99%, 86%, 91%. `bevibe_agg` resta al 97–100%. Il prototipo non cambia nulla. Sono due difetti diversi:
+- **Persone in più (DetPr), prima delle correzioni della sezione 6.7:** con COMETH su haggling 99% (`new`), 84% (`yolo26s`), 78% (`vitpose`); su ultimatum1 99%, 86%, 91%. `bevibe_agg` resta al 97–100%. Il prototipo non cambia nulla. Sono due difetti diversi:
   - **persone viste da una sola camera** (`yolo26s`, `vitpose`): bastano 3 rilevamenti di una camera per confermarle (`COMETH_MIN_HITS`). Su haggling quasi tutte sono oltre il bordo dell'area coperta: in parte persone vere appena uscite, che la GT non annota, in parte scheletri falsi (uno, con il bacino a 27 cm da terra, dura oltre 10 s). `bevibe_agg` chiede due camere;
   - **doppioni** (`multihmr` e `shelf`): le camere non concordano sulla distanza della persona e nascono due modelli a 0,4–0,5 m. Su `shelf` il 46% delle persone pubblicate ne ha un'altra a meno di 0,6 m, contro il 4% di `bevibe_agg`.
 - **`multihmr` su Panoptic è un caso limite:** su ultimatum1 e sports1 anche `bevibe_agg` scende al 48% di DetPr. Serve a vedere come cede un motore, non a misurarne la precisione.
 - **Live, `yolo26s` su haggling:** 955 messaggi, 4,2 cm, DetPr 83%, 1 cambio ID, come offline.
+
+### 6.7 COMETH: persone inesistenti e doppioni (23-12-2026)
+
+Due correzioni in `physics_aggregator.py` (branch `cometh-one-camera`), tarate solo su Panoptic. Le soglie sono in `util/GlobalOption.py`.
+
+1. **Persone viste da una sola camera** (`confirm()`). Le false hanno altezze impossibili: caviglie a 0,6–1,5 m da terra, oppure bacino a 0,28 m con il busto dritto. Per essere pubblicato, un modello visto da una camera deve avere una posa plausibile per `COMETH_MIN_HITS` = 3 passi di fila: bacino fra 0,35 e 1,25 m, caviglia più bassa sotto 0,5 m. Con due camere basta un passo, e vale solo il limite alto: una persona già accucciata va bene. Dopo la conferma l'altezza non conta più, quindi chi cade o si sdraia resta pubblicato.
+   - Aumentare i passi non serve: da 3 a 5 le persone false sono quasi le stesse e con una sola camera si perdono 1,5–4 punti di DetRe.
+   - Limite noto: chi entra in scena già sdraiato o seduto a terra, visto da una sola camera, non viene pubblicato finché non si alza o non lo vede una seconda camera.
+2. **Doppioni** (`depth_spread()`). Ogni camera sbaglia poco di lato (3–16 cm con tutte le reti) e molto lungo il raggio (2 cm con la profondità, fino a 1 m con `multihmr`). La distanza fra misura e modello, e fra modelli da fondere, ora conta meno lungo i raggi delle camere coinvolte (`COMETH_DEPTH_TOLERANCE`, stabile fra 0,5 e 0,75). Due modelli entro `COMETH_SAME_DISTANCE` (10 cm) si fondono sempre: è una persona rilevata due volte dalla stessa camera.
+   - Servono le posizioni delle camere: `MqttCommunication` le legge dal topic `<topic>/meta` (retained) dei nodi edge con `format=both`, altrimenti usa `KNOWN_CAMERA_POSITIONS`, che ora vale anche con il suffisso `/3d`. Senza posizioni la distanza torna quella di prima.
+   - Le costanti di `KNOWN_CAMERA_POSITIONS` differiscono fino a 0,7 m (camera 07) dagli estrinseci in `bench/ice_demo_7cam`: meglio `meta`.
+
+Prima → dopo, offline (haggling primi 40 s, ultimatum1 25 s, con `multihmr` 15 s, `shelf` 40 s):
+
+| Banco, rete | DetRe | DetPr | Cambi ID |
+|---|---|---|---|
+| haggling, `new` | 98,8 → 98,8% | 97,5 → 97,5% | 2 → 0 |
+| haggling, `yolo26s` | 99,6 → 99,6% | 87,1 → 97,2% | 1 → 1 |
+| haggling, `vitpose` | 99,4 → 99,4% | 79,5 → 97,4% | 1 → 1 |
+| haggling, `old` (trt_pose) | 98,4 → 98,9% | 66,6 → 78,3% | 1 → 0 |
+| haggling, `multihmr` | 98,6 → 97,4% | 42,3 → 83,7% | 13 → 5 |
+| ultimatum1, `yolo26s` | 100 → 100% | 87,7 → 100% | 0 → 0 |
+| ultimatum1, `vitpose` | 99,9 → 100% | 89,3 → 99,4% | 2 → 0 |
+| ultimatum1, `multihmr` | 94,8 → 87,6% | 33,2 → 45,5% | 20 → 26 |
+| `shelf` (controllo) | 100 → 100% | 25,8 → 37,3% (`bevibe_agg` 39,5%, GT parziale) | 11 → 1 |
+
+- **Errore dei giunti:** invariato dove c'è la profondità. Con `multihmr` la mediana sale (haggling 9,8 → 11,9 cm): prima fra due doppioni la metrica sceglieva il più vicino, ora c'è una persona sola, media di camere che non concordano. Serve pesare le camere dentro `qpIK`.
+- **Una sola camera accesa** (haggling e Vicon): DetRe identico a prima.
+- **`shelf`:** persone pubblicate per messaggio 5,7 → 3,8; con un'altra entro 60 cm 49 → 6%.
+- **Dati reali ICE** (`ice_demo_7cam`, 7 camere, senza GT): con una persona in scena 1,68 → 1,16 persone per messaggio e 13 → 4 identità. Gli extra rimasti vengono quasi tutti dalla camera 07. Con più persone 4,9 → 3,0 e 62 → 15 identità.
+- **Tempo:** circa 0,5 ms in più per passo.
+- **Live** (un giro per banco, posizioni da `meta`, nessun errore nei log): haggling `new` 4,0 cm, DetRe 99%, DetPr 99%, 0 cambi ID; haggling `vitpose` 3,8 cm, 100%, 98%, 0; `shelf` 9,8 cm, 100%, 37%, 1 cambio ID; Vicon 5,2 cm.
 
 ## 7. Pubblicare
 

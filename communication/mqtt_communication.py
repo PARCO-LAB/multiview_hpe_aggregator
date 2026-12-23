@@ -60,7 +60,8 @@ class MqttCommunication:
 
         self.topics: Dict[str, int] = {}
         self.topics_from_idx: Dict[int, str] = {}
-        self.camera_positions = {}
+        self.camera_positions = {} # by subscribed topic: from the meta message of the edge node, or known beforehand
+        self.meta_topics = {}
         self.prev_times = []
         self.queues = []
         self.received_pdus = []
@@ -69,8 +70,12 @@ class MqttCommunication:
             t = topic_to_connect
             self.topics[t] = i
             self.topics_from_idx[i] = t
-            if t in KNOWN_CAMERA_POSITIONS:
-                self.camera_positions[t] = KNOWN_CAMERA_POSITIONS[t]
+            position = KNOWN_CAMERA_POSITIONS.get(t, KNOWN_CAMERA_POSITIONS.get(t_old))
+            if position is not None:
+                self.camera_positions[t] = position
+            # retained message of the edge nodes with format=both or smplx, also when t comes from the 2.5D republisher
+            for meta in (t + "/meta", t_old + "/3d/meta"):
+                self.meta_topics[meta] = t
             self.prev_times.append(time_ns())
             self.queues.append([])
             self.received_pdus.append(0)
@@ -154,7 +159,7 @@ class MqttCommunication:
     def on_connect(self, mqttc, obj, flags, rc):
         log.d("on_connect: {}".format(rc))
         if self.subscribe_topics:
-            self.mqttc.subscribe(self.subscribe_topics)
+            self.mqttc.subscribe(self.subscribe_topics + [(t, 1) for t in self.meta_topics])
 
     def on_message(self, mqttc, obj, msg):
         log.d("Message received: {}".format(msg))
@@ -163,6 +168,9 @@ class MqttCommunication:
             return
         
         topic = msg.topic
+        if topic in self.meta_topics:
+            self.on_meta(self.meta_topics[topic], msg.payload)
+            return
 
         # Decode message
         t = time_ns()
@@ -196,6 +204,19 @@ class MqttCommunication:
             self.prev_times[topic_idx] = time_ns()
         else:
             log.w("on_message from topic not recognized: {}".format(topic))
+
+    def on_meta(self, topic, payload):
+        """Position of the camera, from the extrinsics (camera -> world) that its edge node publishes at start-up."""
+        try:
+            meta = json.loads(payload)
+            if meta.get("frame", "world") != "world" or meta.get("extrinsics") is None:
+                return
+            position = np.array(meta["extrinsics"], dtype=float)[:3, 3]
+        except (ValueError, TypeError, IndexError, AttributeError):
+            log.w("Meta message of {} not valid".format(topic))
+            return
+        if position.shape == (3,) and np.all(np.isfinite(position)):
+            self.camera_positions[topic] = position.tolist()
 
     def on_publish(self, mqttc, obj, mid):
         log.d("on_publish: {}".format(mid))

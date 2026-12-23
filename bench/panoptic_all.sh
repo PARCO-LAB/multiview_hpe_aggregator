@@ -5,7 +5,7 @@
 #   [REV=... RAW3D=... CONVERT=... AGGREGATOR=... AGG_ARGS=... IMAGE=...] bench/panoptic_all.sh <label> [new|old|<network>] [smplx]
 #
 # new (default) replays the new edge node recordings kN_new, old the 2024 trt_pose outputs kN_old (where the sequence
-# has them), <network> those of bench/make_estimators.py (yolo26s, vitpose, multihmr); smplx also publishes the kN_smplx/kN_meta streams (format=both, new only). The env is passed to run.sh.
+# has them), <network> those of bench/make_estimators.py (yolo26s, vitpose, multihmr); smplx also publishes the kN_smplx streams (format=both, new only). The kN_meta messages are always published. The env is passed to run.sh.
 # BENCHES="panoptic panoptic_161029_build1" limits the sequences. Output per bench: bench/out/<bench>/<label>_agg.jsonl
 # and <label>_eval.json; at the end one table with a row per sequence.
 set -euo pipefail
@@ -25,7 +25,8 @@ for bench in $BENCHES; do
     FILES=(); EXTRA=()
     for cam in "${CAMS[@]}"; do
         FILES+=("$D/${cam}_$SRC.json.gz")
-        [ -n "$SMPLX" ] && EXTRA+=("befine/$cam/3d/smplx=$D/${cam}_smplx.json.gz" "befine/$cam/3d/meta=$D/${cam}_meta.json")
+        EXTRA+=("befine/$cam/3d/meta=$D/${cam}_meta.json")   # camera positions
+        [ -z "$SMPLX" ] || EXTRA+=("befine/$cam/3d/smplx=$D/${cam}_smplx.json.gz")
     done
     missing=0; for f in "${FILES[@]}"; do [ -f "$f" ] || missing=1; done
     if [ $missing = 1 ]; then echo "== $bench: no $SRC recordings, skipped"; continue; fi
