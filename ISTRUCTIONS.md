@@ -493,6 +493,42 @@ Dati: `~/nas/HUMAN_MODEL/AMASS_torque_nomuscles`, un CSV per sequenza con angoli
 - **Ipotesi scartata:** ricavare la crescita dell'incertezza dalle coppie, `M(q)^-1 S M(q)^-1`. È peggiore di una covarianza appresa dagli spostamenti in tutti i 10 casi, con le coppie dei file e con quelle ricalcolate; in validazione il suo peso ottimo è sempre zero.
 - **Incertezza ottimista sui soggetti nuovi:** la regione al 90% contiene il vero nell'87–90% dei casi a 0,1 s e nel 79–81% a 2 s.
 
+### 6.10 COMETH: telecamere, memoria e prior nello stesso problema, `mapIK` (23-12-2026)
+
+COMETH branch `pose-prior`, aggregatore branch `cometh-prior`. `mapIK` cerca la posa più probabile dati le telecamere, la posa precedente e il prior, ognuno pesato con la sua incertezza, dentro i limiti di posizione, velocità e pavimento. Resta un QP convesso per iterazione, risolto dallo stesso solutore di `qpIK`. **È spento di default**: si accende con `[GENERAL] cometh-prior=<file npz>`; senza, l'uscita è identica byte per byte a prima (vicon, panoptic, shelf).
+
+- **Telecamere:** ogni punto ha una covarianza 3×3, precisa di lato (0,01 D) e larga lungo il raggio (0,02 + 0,005 D²), più 3 cm di errore comune. I punti lontani dalla posa pesano meno. Serve la posizione delle camere (messaggi `meta`); senza, l'incertezza è uguale in ogni direzione.
+- **Memoria e prior:** gli angoli seguono un processo che dimentica la posa precedente e tende al prior, tanto più in fretta quanto più il giunto si muoveva. Un giunto nascosto parte da dov'era e arriva alla posa più coerente con i giunti visibili. Il prior è una gaussiana sugli angoli, più l'inclinazione del bacino rispetto alla verticale dati gli angoli.
+- **Offset dei punti:** la distanza tra il punto della rete e quello del modello (massimo 8 cm) è un'incognita, imparata per ogni persona. I punti pubblicati la comprendono.
+- **Limiti articolari:** con il prior si allargano fino all'intervallo 1–99% di AMASS (schiena e torace erano a ±5°).
+- **Incertezza:** `covariance` dà la covarianza del risultato. Non è ancora pubblicata.
+
+**Prior:** `COMETH/utils/train_pose_prior.py <dataset> <output.npz>` (circa un minuto dal NAS; 193 soggetti, 633 sequenze, pose anche specchiate). Il file sta in `~/.cache/cometh/pose_prior.npz`. Deriva da AMASS: solo ricerca, mai in git.
+
+Errore medio (cm) offline, stessi istanti e persone per tutte le versioni. "Nascosto" = non misurato da nessuna camera.
+
+| | visibili, tutte le camere | nascosti, tutte le camere | visibili, una camera | nascosti, una camera |
+|---|---|---|---|---|
+| `qpIK` | 6,5 | 26,9 | 8,9 | 36,3 |
+| **`mapIK`** | **4,9** | **12,2** | **7,6** | **21,4** |
+| senza memoria | 4,8 | 17,9 | 7,3 | 21,8 |
+| senza inclinazione del bacino | 4,9 | 11,6 | 7,7 | 25,8 |
+| senza prior* | 5,0 | 12,9 | 8,2 | 30,3 |
+| camere uguali in ogni direzione* | 5,2 | 11,8 | 7,6 | 26,8 |
+| senza offset* | 5,5 | 12,5 | 8,2 | 27,3 |
+
+\* misurate prima di aggiungere l'inclinazione del bacino: vanno confrontate con la riga "senza inclinazione". I punti nascosti con tutte le camere sono pochi (325): differenze di 1 cm non contano.
+
+- **Parametri** (`MAP_*` in `parameters.py`) scelti su Vicon e Panoptic `new`, le scene della tabella.
+- **Verifica su 17 scene non usate per la scelta** (h36m, shelf, office1, altre reti): i visibili migliorano in tutte, in media 10,2 → 7,2 cm. h36m_s9 7,0 → 4,9; h36m_s11 11,4 → 3,6; shelf 12,9 → 9,5; panoptic vitpose 4,9 → 3,7; multihmr 14,6 → 9,4; vicon multihmr quasi uguale (14,3 → 13,9).
+- **Nascosti con una camera** (1048 casi, Panoptic): 21,7 cm contro 28,7 delle pose AMASS più simili e 27,6 della posa media. Le caviglie restano poco peggio della posa media (20,2 contro 18,5).
+- **Tremolio** (differenza seconda media della posa): dimezzato, per esempio 4,7 → 2,2 cm su haggling.
+- **Incertezza:** la regione al 90% contiene il vero nel 90–99% dei casi per i punti visibili con reti che hanno la profondità, ma solo nel 53–81% con multihmr (profondità stimata da RGB), nel 62% con `old` e nel 74% per i punti nascosti con una camera. Lì è ottimista.
+- **La memoria** serve con più camere (nascosti 17,9 → 12,2). Con una sola non aiuta, e i visibili sono un po' meglio senza.
+- **Persone in più:** la precisione cala in alcune scene (panoptic `old` 84 → 79%, ultimatum1 vitpose 98,6 → 95,2, sports1 multihmr 52,5 → 48,0). Su `old` e vitpose le persone in più c'erano già, quasi tutte viste da una sola camera, ma alcune durano di più. Associazione e fusione dei doppioni usano ancora la regola di §6.7, non la covarianza nuova.
+- **Tempo:** 63 contro 54 ms per passo con 7 persone, un thread (camere a 67 ms).
+- **Dal vivo** (`RAW3D=1 PRIOR=<npz>` con `bench/run.sh` o `bench/panoptic_all.sh`; una corsa per versione, errore mediano `qpIK` → `mapIK`): Vicon 5,2 → 4,6 cm, haggling 4,0 → 3,1, ultimatum1 5,2 → 4,5 (scambi di identità 1 → 0). Nessun errore nei log. Con le 7 persone di ultimatum1 i messaggi calano da 916 a 833 (−9%): lì il tempo di calcolo è al limite.
+
 ## 7. Pubblicare
 
 ### Codice

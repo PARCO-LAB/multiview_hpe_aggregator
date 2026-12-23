@@ -59,7 +59,13 @@ class DynamicAggregator(Aggregator):
             self.floor["floor"] = (GlobalOption.ARROW_UP * np.eye(3)[GlobalOption.HEIGHT_AXIS], -GlobalOption.COMETH_FLOOR_MARGIN)
 
         # Load the biomechanical model and compile the solver now, not when the first person appears
-        self._new_dynamic_skeleton(None)
+        model = self._new_dynamic_skeleton(None)
+
+        # With a prior on the poses: IK that also weighs the cameras, the previous pose and the prior by their uncertainty
+        self.prior = None
+        if GlobalOption.COMETH_PRIOR:
+            from COMETH.COMETH.pose_prior import PosePrior
+            self.prior = PosePrior(GlobalOption.COMETH_PRIOR, [model._nimble.getDofByIndex(i).getName() for i in range(model._nimble.getNumDofs())])
 
     def _new_dynamic_skeleton(self, name):
         skeleton = DynamicSkeleton(
@@ -101,6 +107,7 @@ class DynamicAggregator(Aggregator):
 
     # Function that fits the model to the measurements
     def fit_model(self, s : DynamicSkeleton,dt=100): # dt in seconds
+        camera_of = {id(m): c for m, c in zip(s.measurements, s.measurement_cameras)}
         log.d("Fit model " + str(s.name) + " with " + str(len(s.measurements)) + " measurements. (dt="+str(dt)+"s)")
         # Follow the average of the measurements
         average_matrix = np.nanmean(np.array(s.measurements), axis=0)
@@ -116,7 +123,12 @@ class DynamicAggregator(Aggregator):
         
         # move the skeleton towards the target (if there are still targets)
         if s.measurements:
-            s.qpIK([m[self.mapping,:] for m in s.measurements],dt=dt,**self.floor)
+            targets = [m[self.mapping,:] for m in s.measurements]
+            if self.prior is None:
+                s.qpIK(targets,dt=dt,**self.floor)
+            else:
+                positions = [self.subscriber.camera_positions.get(camera_of[id(m)]) for m in s.measurements]
+                s.mapIK(targets,positions,self.prior,dt=dt,up=GlobalOption.ARROW_UP * np.eye(3)[GlobalOption.HEIGHT_AXIS],**self.floor)
             s.pose = s.to_numpy().reshape(-1,3)
         
 
@@ -234,7 +246,9 @@ class DynamicAggregator(Aggregator):
                 self.remove_disagreeing(mat, s.pose)
                 for m, cleaned in zip(s.measurements, mat):
                     m[self.mapping] = cleaned
-                s.measurements = [m for m in s.measurements if not np.all(np.isnan(m[self.mapping]))]
+                valid = [not np.all(np.isnan(m[self.mapping])) for m in s.measurements]
+                s.measurements = [m for m, v in zip(s.measurements, valid) if v]
+                s.measurement_cameras = [c for c, v in zip(s.measurement_cameras, valid) if v]
 
             # Set the skeleton timestamp if there has been a measurement collected
             if s.measurements:

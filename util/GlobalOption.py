@@ -84,6 +84,7 @@ COMETH_MIN_HEIGHT_PELVIS = 0.35 # one camera only: with two, a person already cr
 COMETH_MAX_HEIGHT_PELVIS = 1.25
 COMETH_MAX_HEIGHT_ANKLE = 0.5   # of the lower ankle
 COMETH_MERGE_DISTANCE = 0.25 # m, median joint distance under which two models are the same person
+COMETH_PRIOR = "" # file with the prior on the joint angles (COMETH: pose_prior.py). With it, mapIK replaces qpIK
 COMETH_FLOOR_MARGIN = 0.05 # m, how far below the floor the IK may put a joint (inf: no floor); it covers the calibration errors
 COMETH_SAME_DISTANCE = 0.1 # m, the same, even if one camera measured both: it detected the person twice
 COMETH_MAX_DISAGREEMENT = 0.15 # m, distance of a joint from the median of the cameras to discard it

@@ -62,6 +62,7 @@ def main():
     config.read(config_file)
     GlobalOption.HEIGHT_AXIS = config["GENERAL"].getint("height-axis", fallback=2)
     GlobalOption.ARROW_UP = config["GENERAL"].getint("arrow-up", fallback=1)
+    GlobalOption.COMETH_PRIOR = config["GENERAL"].get("cometh-prior", fallback="")
 
     # Init communication
     if args.subscriber not in ["kafka", "mqtt", "none"]:
