@@ -2,6 +2,12 @@
 """
 
 import os
+
+# One thread for the maths libraries, set before numpy loads them: the matrices here are small, and OpenBLAS spends more
+# time handing them out to its threads than computing (COMETH: 79 -> 28 ms per step). An exported value wins.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
 import json
 import argparse
 import configparser

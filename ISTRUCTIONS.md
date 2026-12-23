@@ -302,7 +302,7 @@ $R panoptic wip-new $NEW                               # working tree
   | Banco | DetRe | DetPr | Cambi ID | Mediano | PCK@10 |
   |---|---|---|---|---|---|
   | Vicon (2 giri) | – | – | – | 5,2–5,3 cm | 85% |
-  | haggling (2 giri) | 99% | 98–99% | 0–2 | 4,0 cm | 92% |
+  | haggling (6 giri) | 99% | 98–99% | 0–6 | 4,0 cm | 92% |
   | ultimatum1, 7 persone (2 giri) | 100% | 99–100% | 1 | 5,1 cm | 89% |
   | sports1 | 100% | 97% | 2 | 5,3 cm | 93% |
   | build1 | 99% | 98% | 3 | 3,9 cm | 91% |
@@ -362,7 +362,7 @@ Vicon e Panoptic hanno in comune RTMPose-s e un sensore di profondità: un metod
 | `panoptic*` con `old` | 5 Kinect | trt_pose invece di RTMPose | OpenPose triangolato | vedi 6.4 |
 
 ```bash
-RAW3D=1 OMP_NUM_THREADS=1 BENCHES="h36m_s9 h36m_s11 shelf" bench/panoptic_all.sh <label>                # live
+RAW3D=1 BENCHES="h36m_s9 h36m_s11 shelf" bench/panoptic_all.sh <label>                # live
 .venv/bin/python bench/sweep.py 'bevibe:' 'mean:fusion.method=mean,track.filter=none' --bench h36m_s9 h36m_s11 shelf
 ```
 
@@ -381,8 +381,11 @@ Primi risultati, offline con tempo ideale (errore mediano / medio, cm). "Prototi
 
 - **COMETH attuale non supera l'esame:** su `h36m_s11` è peggio della camera migliore, su `shelf` è peggio della media semplice.
 - **Persone doppie:** su `shelf` COMETH pubblica 5,6 persone per messaggio, `bevibe_agg` 3,8 (in scena sono al massimo 4 circa). Le soglie di associazione sono state scelte su camere con profondità.
-- **Thread in live:** su `shelf` COMETH pubblica 294–326 messaggi con 156–159 cambi ID; con `OMP_NUM_THREADS=1` (e `OPENBLAS_NUM_THREADS=1`) 779 messaggi e 5 cambi ID. Va fissato nell'aggregatore: non ancora fatto.
-- **Live senza limiti ai thread:** `h36m_s9` 6,8 cm, `h36m_s11` 6,3 cm, 1 cambio ID ciascuno.
+- **Thread (corretto):** OpenBLAS divideva matrici piccole fra 8 thread e rallentava COMETH: 79 ms per passo contro 28 con un thread solo. Ora `multip_aggregator.py` imposta un thread per le librerie numeriche prima di caricare numpy; una variabile già esportata (`OPENBLAS_NUM_THREADS=8`) prevale. Live, 8 thread → 1:
+  - `shelf`: 156–159 → 2–6 cambi ID, DetRe 81–82% → 100%, 294–326 → circa 780 messaggi;
+  - haggling (3 giri alternati per parte): 112–119 → 2–6 cambi ID, circa 650 → 950 messaggi, mediana 4,2–4,5 → 4,0 cm;
+  - `h36m_s11`: nessuna differenza (6,0–6,2 cm). L'errore medio ogni tanto passa da 7,6 a 9,4 cm con entrambi: varia fra un giro e l'altro.
+- **Live con la correzione:** Vicon 5,1 cm; `h36m_s9` 6,6; `h36m_s11` 6,0–6,4; `shelf` 9,6; ultimatum1 (7 persone) 5,3 cm, 1 cambio ID, 929 messaggi.
 - **Con trt_pose** (primi 30 s, COMETH attuale → prototipo, mediana): haggling 11,2 → 8,8, sports1 8,5 → 7,1, build1 14,5 → 9,3 cm. DetPr resta 60–75% su haggling e build1, sempre per persone in più.
 
 ## 7. Pubblicare
