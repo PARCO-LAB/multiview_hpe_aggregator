@@ -475,6 +475,24 @@ Vincolo rigido dentro `qpIK` (COMETH branch `floor-constraint`, aggregatore bran
 - **Punti misurati sotto quota zero:** restano scartati. Tenerli non cambia nulla su `build1`.
 - **Auto-collisione: provata e non inserita.** Prototipo a molle dentro l'IK (avambracci-busto, tibia-tibia), peso relativo a un punto visto da una camera. Con peso 1 l'errore non cambia (±0,2 cm) e con più camere le compenetrazioni restano quasi tutte (ultimatum1 24 → 23% delle pose). Con peso 10 calano, ma l'errore medio sale: ultimatum1 6,9 → 8,2 cm, haggling con la sola k7 10,7 → 12,2; migliora solo haggling a 5 camere (5,5 → 5,3). Con più camere le braccia compenetrate sono misurate nel 98–100% dei casi: il problema è nelle misure, non nella loro mancanza.
 
+### 6.9 Prior da AMASS nel modello BSM: primi esperimenti (23-12-2026)
+
+Dati: `~/nas/HUMAN_MODEL/AMASS_torque_nomuscles`, un CSV per sequenza con angoli, velocità, accelerazioni, coppie, scale dei segmenti e contatti. I 49 gradi di libertà hanno gli stessi nomi di COMETH ma **un altro ordine: allineare per nome**. Asse z in alto, angoli in radianti. Sono dati derivati da AMASS: solo ricerca, mai in git.
+
+- **Limiti di COMETH stretti su schiena e torace:** `lumbar_extension` e `thorax_extension` sono a ±5°; il 97% e l'80% delle pose del campione stanno fuori.
+- **Punti nascosti con una camera** (1768 casi, Panoptic): COMETH 34,9 cm, pose AMASS più simili 24,2, posa media 25,7.
+- **Arto nascosto da 0,1 a 2 s** (446 sequenze, 137 soggetti, 38 di test; il resto del corpo è noto senza errore). Errore di polso / caviglia in cm:
+
+| | 0,1 s | 0,2 s | 0,5 s | 1 s | 2 s |
+|---|---|---|---|---|---|
+| ultima posizione | 4,8 / 5,9 | 8,8 / 10,7 | 16,7 / 19,2 | 20,4 / 20,0 | 25,5 / 23,1 |
+| solo prior | 24,3 / 18,3 | 24,1 / 19,0 | 24,4 / 18,5 | 24,8 / 19,2 | 24,3 / 18,8 |
+| memoria + prior, incertezza appresa che cresce con la velocità | 2,2 / 2,5 | 7,0 / 7,7 | 15,8 / 15,0 | 19,6 / 16,6 | 21,5 / 17,8 |
+| memoria + prior, incertezza dalle coppie | 4,5 / 3,4 | 8,6 / 8,8 | 17,3 / 16,9 | 20,2 / 17,6 | 22,8 / 18,6 |
+
+- **Ipotesi scartata:** ricavare la crescita dell'incertezza dalle coppie, `M(q)^-1 S M(q)^-1`. È peggiore di una covarianza appresa dagli spostamenti in tutti i 10 casi, con le coppie dei file e con quelle ricalcolate; in validazione il suo peso ottimo è sempre zero.
+- **Incertezza ottimista sui soggetti nuovi:** la regione al 90% contiene il vero nell'87–90% dei casi a 0,1 s e nel 79–81% a 2 s.
+
 ## 7. Pubblicare
 
 ### Codice
