@@ -40,12 +40,12 @@ mkdir -p "$OUT"
 AGG_INI=$OUT/${LABEL}_aggregator.ini
 cp "$CFG/aggregator.ini" "$AGG_INI"
 TOPIC_SUFFIX=$([ "${RAW3D:-0}" = 1 ] && printf '/3d' || true)
-if rg -q '^topic-suffix=' "$AGG_INI"; then
+if grep -q '^topic-suffix=' "$AGG_INI"; then
     sed -i "s|^topic-suffix=.*|topic-suffix=$TOPIC_SUFFIX|" "$AGG_INI"
 else
     sed -i "/^\[SUBSCRIBE-COMMUNICATION\]/a topic-suffix=$TOPIC_SUFFIX" "$AGG_INI"
 fi
-if rg -q '^height-axis=' "$AGG_INI"; then
+if grep -q '^height-axis=' "$AGG_INI"; then
     sed -i -e 's/^height-axis=.*/height-axis=2/' -e 's/^arrow-up=.*/arrow-up=1/' "$AGG_INI"
 else
     sed -i "/^\[GENERAL\]/a height-axis=2\narrow-up=1" "$AGG_INI"

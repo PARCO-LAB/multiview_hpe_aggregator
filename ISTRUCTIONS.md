@@ -351,6 +351,40 @@ Cinque sequenze in più, stesse Kinect 6–10, 60 s ciascuna, stesso formato e s
 
 ---
 
+### 6.5 Banchi di generalizzazione: Human3.6M e Shelf (23-12-2026)
+
+Vicon e Panoptic hanno in comune RTMPose-s e un sensore di profondità: un metodo può andare bene lì perché è tarato su quel sistema. Questi banchi cambiano camere, estimatore, tipo di errore e ground truth. Stessi formati di `bench/panoptic`, quindi funzionano `run.sh`, `sweep.py` e `panoptic_all.sh`.
+
+| Banco | Camere | Ingresso | Ground truth | Camera singola (errore mediano) |
+|---|---|---|---|---|
+| `h36m_s9`, `h36m_s11` | 4 RGB, 1 persona | CPN + Ray3D (3D monoculare assoluto) | Vicon | 7,5–16,6 cm; 5,2–8,7 cm |
+| `shelf` | 5 RGB, fino a 4 persone vicine | Multi-HMR (SMPL-X da una sola immagine) | annotata a mano | 10,3–22,6 cm |
+| `panoptic*` con `old` | 5 Kinect | trt_pose invece di RTMPose | OpenPose triangolato | vedi 6.4 |
+
+```bash
+RAW3D=1 OMP_NUM_THREADS=1 BENCHES="h36m_s9 h36m_s11 shelf" bench/panoptic_all.sh <label>                # live
+.venv/bin/python bench/sweep.py 'bevibe:' 'mean:fusion.method=mean,track.filter=none' --bench h36m_s9 h36m_s11 shelf
+```
+
+- **Generazione:** `bench/make_h36m.py` e `bench/make_shelf.py`; scelte e comandi nelle intestazioni, limiti in `bench/<banco>/data/README.md`.
+- **Regola d'uso:** servono per verificare, non per tarare. Le soglie si scelgono su Vicon e Panoptic. Un motore è utile se batte **la camera migliore** e **la media semplice** su ogni banco.
+- **Shelf:** la ground truth non annota tutti in ogni frame. DetPr e MOTA valgono solo come confronto fra metodi.
+- **Da non usare:** `HUMAN_MODEL/dataset/csv_openpose/3D_FCN` e `csv_trtpose/3D_FCN`: il bacino è copiato dal Vicon (errore 0,0 cm in quasi tutte le camere). Provato e scartato anche il dataset Campus: con immagini 360×288 Multi-HMR sbaglia la distanza di 0,4–1,5 m.
+
+Primi risultati, offline con tempo ideale (errore mediano / medio, cm). "Prototipo" = rumore delle camere dentro l'IK + calibrazione online dei keypoint, non ancora nel repo:
+
+| Banco | Camera migliore | Media semplice | COMETH `fix-qpik` | Prototipo COMETH | `bevibe_agg` |
+|---|---|---|---|---|---|
+| `h36m_s9` | 7,5 / 9,0 | 6,6 / 8,7 | 6,2 / 9,3 | 3,8 / 6,8 | 4,0 / 5,3 |
+| `h36m_s11` | 5,2 / 6,4 | 4,5 / 6,0 | 6,5 / 7,0 | 3,5 / 4,2 | 3,0 / 3,6 |
+| `shelf` | 10,3 / 13,3 | 9,2 / 10,2 | 9,7 / 12,4 | 6,6 / 8,9 | 6,6 / 7,5 |
+
+- **COMETH attuale non supera l'esame:** su `h36m_s11` è peggio della camera migliore, su `shelf` è peggio della media semplice.
+- **Persone doppie:** su `shelf` COMETH pubblica 5,6 persone per messaggio, `bevibe_agg` 3,8 (in scena sono al massimo 4 circa). Le soglie di associazione sono state scelte su camere con profondità.
+- **Thread in live:** su `shelf` COMETH pubblica 294–326 messaggi con 156–159 cambi ID; con `OMP_NUM_THREADS=1` (e `OPENBLAS_NUM_THREADS=1`) 779 messaggi e 5 cambi ID. Va fissato nell'aggregatore: non ancora fatto.
+- **Live senza limiti ai thread:** `h36m_s9` 6,8 cm, `h36m_s11` 6,3 cm, 1 cambio ID ciascuno.
+- **Con trt_pose** (primi 30 s, COMETH attuale → prototipo, mediana): haggling 11,2 → 8,8, sports1 8,5 → 7,1, build1 14,5 → 9,3 cm. DetPr resta 60–75% su haggling e build1, sempre per persone in più.
+
 ## 7. Pubblicare
 
 ### Codice

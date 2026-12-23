@@ -17,10 +17,11 @@ Multi-view 3D human pose aggregator for the ICE lab (OPERA/BeFine project). Edge
 
 ## Commands
 
-There is no unit test suite or linter. `test_filter.py` and `test_butter.py` are scratch scripts. Validation is done with two **benches** that replay edge-node recordings over MQTT in real time through `bench/run.sh <bench> <label> <cam files...> [topic=file ...]` (needs Docker; full commands in `ISTRUCTIONS.md` §6.1 and §6.4):
+There is no unit test suite or linter. `test_filter.py` and `test_butter.py` are scratch scripts. Validation is done with **benches** that replay edge-node recordings over MQTT in real time through `bench/run.sh <bench> <label> <cam files...> [topic=file ...]` (needs Docker; full commands in `ISTRUCTIONS.md` §6.1 and §6.4):
 
 - `vicon`: one person, Vicon ground truth (`s0_lift`, cameras nx4–nx6). It measures precision. Score it with `../mqtt_maeve_cpp/tool/eval_aggregator.py`.
 - `panoptic`: CMU Panoptic `170407_haggling_a1`, up to 3 people, Kinects 6–10. It measures association and tracking. Score it with `../mqtt_maeve_cpp/tool/eval_multi.py`, which reports DetRe/DetPr, ID switches, MOTA and the error.
+- `h36m_s9`, `h36m_s11`, `shelf`: generalisation benches (RGB-only cameras, other estimators, other ground truth), built by `bench/make_h36m.py` and `bench/make_shelf.py`. Use them to check, never to tune: an engine must beat the best single camera and the plain mean on all of them. Run live COMETH with `OMP_NUM_THREADS=1`. Details and first results in `ISTRUCTIONS.md` §6.5.
 
 ```bash
 D=bench/panoptic/data; NEW=""; for n in 6 7 8 9 10; do NEW="$NEW $D/k${n}_new.json.gz"; done
