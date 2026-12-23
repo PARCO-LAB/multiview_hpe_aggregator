@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Multi-view 3D human pose aggregator for the ICE lab (OPERA/BeFine project). Edge nodes (Jetson + ZED) publish per-camera 3D skeletons over MQTT. This service fuses them into one set of world-frame skeletons and publishes them on Kafka (`opera_data_human_pose_aggregator`), which `befine-viewer` and the OPERA consumers read.
 
-`unify-main` combines the existing COMETH and standard aggregators with `bevibe_agg/`, the benchmark tools and their fixes. **The Kafka output format must stay unchanged**: `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`, with the 18-joint order of `util/constant.py: Joints`.
+`master` is the single working branch (since 2026-12-23, merge of `unify-main`): COMETH and standard aggregators working live, the new `bevibe_agg/`, and the benchmark tools. Work on feature branches from `master`. **The Kafka output format must stay unchanged**: `{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`, with the 18-joint order of `util/constant.py: Joints`.
 
 ## Environment
 
@@ -49,7 +49,7 @@ Docker images: `Dockerfile.ice.x86` is used for production (x86, on the ICE Kube
 
 The flow is: subscriber → aggregator loop → publisher. `multip_aggregator.py` wires the three together from an INI config (`[SUBSCRIBE-COMMUNICATION]` with `topic` as a JSON list, `[PUBLISH-COMMUNICATION]`, `[GENERAL] step-init/window`). CLI flags override the communicator types.
 
-- **Communicators** (`communication/`) share an informal interface, with no base class: `start()`, `event`, `get_skeletons_interval*()`, `get_first_timestamps()`, `publish()`, `set_config_options()`, `last_msg_timestamp`. MQTT has one queue per topic and its timestamp getter uses the same earliest-timestamp rule as `BasicJsonCommunication`. The current Kafka class is a publisher; it is not a consumer. `BasicJsonCommunication` replays files offline for the `sync_*` scripts.
+- **Communicators** (`communication/`) share an informal interface, with no base class: `start()`, `event`, `get_skeletons_interval*()`, `get_first_timestamps()`, `publish()`, `set_config_options()`, `last_msg_timestamp`. MQTT has one queue per topic; live, its timestamp getter returns the latest message of every queue and drops older ones (production v6 behaviour). `BasicJsonCommunication` instead pops only the heads equal to the earliest timestamp, which suits the resampled offline files but would give one camera per step live. The current Kafka class is a publisher; it is not a consumer. `BasicJsonCommunication` replays files offline for the `sync_*` scripts.
 - **Aggregators** take the subscriber and publisher and run `loop()`:
   - `core.py: Aggregator` (`--aggregator standard`) takes the latest skeleton per queue, filters it by `VALID_BOXES`, then runs spatial fusion (`fusion/spatial_fusion.py`, distance clustering + median) and temporal fusion (`fusion/temporal_fusion.py`, tracking + EMA/filters).
   - `physics_aggregator.py: DynamicAggregator` (COMETH, the default and production choice) does per-camera Hungarian association to `DynamicSkeleton` models, removes outliers and below-floor points, then runs convex IK on a biomechanical model (`COMETH/BODY12.xml`, `bsm.osim`) using 12 of the 18 joints. It does not output the neck.
@@ -67,7 +67,7 @@ The flow is: subscriber → aggregator loop → publisher. `multip_aggregator.py
 
 ## Known pitfalls and fixes (verified 2026-12-23, details in `ISTRUCTIONS.md` §4)
 
-- MQTT live timestamp retrieval is implemented. The getter returns all queue heads matching the earliest available timestamp, matching `BasicJsonCommunication`.
+- MQTT live timestamp retrieval is implemented: latest message per camera, as v6. COMETH (`origin/main`) and standard publish live on the benches (`ISTRUCTIONS.md` §6.4). The standard path on this code has many more ID switches than the 2023 version (not investigated yet).
 - The live default is Z-up. Set `[GENERAL] height-axis=1` and `arrow-up=-1` for Panoptic Y-down offline runs. `sync_*_aggregator.py` defaults to those Panoptic values and accepts overrides.
 - `[SUBSCRIBE-COMMUNICATION] topic-suffix` controls MQTT input topics. Empty means the configured topic as-is; `/3d` bypasses the 2.5D republisher. The old `ENABLE_PATCH_FOR_ICE` constant remains only as a backwards-compatible fallback.
 - COMETH `origin/main` removed its root `__init__.py` re-export and changed model setup. The aggregator imports `COMETH.COMETH` when needed, keeps the BODY15 XML order, and seeds `skeleton_from_nimble` before fitting. Pinned dependencies worked in live bench runs.

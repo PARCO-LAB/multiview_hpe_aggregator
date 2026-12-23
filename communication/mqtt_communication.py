@@ -128,16 +128,19 @@ class MqttCommunication:
         return ret
 
     def get_skeletons_interval_timestamp(self, time, error) -> Queues:
-        """Return the earliest queued timestamp, matching BasicJsonCommunication."""
+        """Latest message of every camera queue, older ones dropped (the live behaviour of production v6).
+
+        BasicJsonCommunication pops only the queue heads whose timestamp equals the earliest one: that works for the
+        offline Panoptic files, which are resampled on a common clock. Live edge nodes are not aligned to the
+        millisecond, so an exact match would hand the aggregator one camera per step (single-view fusion, a fraction
+        of the people detected) and let the queues grow when the aggregator is slower than real time."""
         ret = dict()
         with self.queue_lock:
-            available = [q[0][KEY_MESSAGE] for q in self.queues if q and KEY_MESSAGE in q[0]]
-            if not available:
-                return ret
-            min_ts = min(available)
             for i, q in enumerate(self.queues):
-                if q and KEY_MESSAGE in q[0] and q[0][KEY_MESSAGE] == min_ts:
-                    ret[(self.topics_from_idx[i], i)] = [q.pop(0)]
+                msgs = [m for m in q if KEY_MESSAGE in m]
+                if msgs:
+                    ret[(self.topics_from_idx[i], i)] = [msgs[-1]]
+                    del q[:q.index(msgs[-1]) + 1]
         return ret
 
     def get_first_timestamps(self):

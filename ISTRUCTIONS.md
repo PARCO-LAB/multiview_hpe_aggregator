@@ -10,7 +10,7 @@ Scritto l'11-12-2026, alla fine della sessione che ha messo in produzione il nuo
 
 | Cosa | Dove | Note |
 |---|---|---|
-| **Questo repo (aggregatore)** | `/home/emartini/multiview_hpe_aggregator` | `origin` = GitHub `git@github.com:PARCO-LAB/multiview_hpe_aggregator.git`, `master` = versione più recente; il lavoro nuovo va sul branch **`bevibe-aggregator`**. |
+| **Questo repo (aggregatore)** | `/home/emartini/multiview_hpe_aggregator` | `origin` = GitHub `git@github.com:PARCO-LAB/multiview_hpe_aggregator.git`, `master` = unico branch di lavoro (dal 23-12-2026 contiene `bevibe-aggregator` e `unify-main`): il lavoro nuovo va su branch creati da `master`. |
 | Mirror GitLab dell'aggregatore | `gitlab.com/ice_laboratory/ice-equipment/opera4.0/befine/multiview_hpe_aggregator` | **Vecchio**: fermo al 19-05-2023 (`117e047`). Non è la fonte di verità. |
 | **COMETH** (dipendenza) | `./COMETH` (clone di `git@github.com:PARCO-LAB/COMETH.git`, ignorato da git) | Va tenuto **a una revisione compatibile** (sezione 5). |
 | **Nodo edge v2 (Python)** | `/home/emartini/mqtt_maeve_cpp`, branch `bevibe-edge-node` | Remoti: `origin` = GitHub `PARCO-LAB/mqtt_maeve_cpp` (ssh), `ice` = mirror GitLab `ice_laboratory/ice-equipment/opera4.0/befine/mqtt_maeve_cpp`. I tag git `v6`/`v7` = codice delle immagini `befine-edge:v6`/`v7`. Ha un suo `CLAUDE.md`: leggilo. |
@@ -121,8 +121,8 @@ Sulla precisione: i keypoint misurati del nuovo nodo hanno ~7 cm di errore media
 - `tool/from_3d_to_25d.py`: il republisher 2.5D. `tool/json_publisher*.py`: replay di vecchie registrazioni in un formato diverso (chiavi `people`, `i`, timestamp in ns); **non** legge i `lam_*.json`.
 - `bench/`: banchi di prova (sezione 6): `run.sh`, `replay.py`, `mosquitto.conf` comuni; `vicon/` (una persona, Vicon), `panoptic/` e `panoptic_<sequenza>/` (più persone, CMU Panoptic, sezione 6.4), ognuno con `cfg/` e `data/`; `panoptic_all.sh` (una configurazione su tutte le sequenze Panoptic); uscite in `bench/out/<banco>/` (ignorata da git). `deploy/chunked_push.py`: caricamento di immagini sul registry GitLab (sezione 7).
 
-### Problemi noti e correzioni in `unify-main` (verificati il 23-12-2026)
-1. **Percorso live MQTT:** corretto. `MqttCommunication.get_skeletons_interval_timestamp()` ora usa la stessa regola di `BasicJsonCommunication`: restituisce il messaggio più vecchio fra le teste delle code e rimuove i messaggi con timestamp uguale. COMETH e standard sono stati eseguiti live via MQTT sui banchi. `KafkaCommunication` è usato come publisher; la classe non implementa un consumer Kafka.
+### Problemi noti e correzioni in `master` (da `unify-main`) (verificati il 23-12-2026)
+1. **Percorso live MQTT:** corretto. `MqttCommunication.get_skeletons_interval_timestamp()` prende l'ultimo messaggio di ogni camera e scarta i precedenti, come la v6 (`get_skeletons_interval`). Non usa la regola offline di `BasicJsonCommunication` (solo i timestamp uguali al minimo), che in live darebbe una camera per passo. COMETH e standard girano live via MQTT sui banchi. `KafkaCommunication` è solo un publisher: non c'è un consumer Kafka.
 2. **Assi:** il default è ora Z-up (`HEIGHT_AXIS=2`, `ARROW_UP=1`) per ICE, Vicon e i banchi live. `[GENERAL] height-axis` e `arrow-up` permettono override. Gli entry point offline `sync_*_aggregator.py` mantengono esplicitamente Y-down come default per gli esperimenti Panoptic e accettano override CLI.
 3. **Suffisso MQTT:** `[SUBSCRIBE-COMMUNICATION] topic-suffix` controlla il suffisso, default vuoto. `/3d` legge direttamente i dati raw del nodo. `ENABLE_PATCH_FOR_ICE` resta solo come fallback per i vecchi chiamanti; `bench/run.sh` usa il campo INI quando disponibile e conserva il `sed` per revisioni storiche.
 4. **Republisher 2.5D:** l'import in `tool/from_3d_to_25d.py` è corretto. Il banco continua a usare la copia del commit `117e047` per mantenere la conversione di produzione invariata.
@@ -151,7 +151,7 @@ Il `.venv` è già creato e funziona con `a5593b0` e COMETH `origin/main` `66ea9
 **COMETH**: `physics_aggregator.py` supporta entrambe le API. `a5593b0` re-esporta le classi dal root del clone; `origin/main` `66ea904` sposta il package Python in `COMETH/COMETH`, rimuove il re-export root, cambia i nomi predefiniti dei config in stem, rinomina `body_dict` in `bodies_name_translated` e usa `.matrix()` per le trasformazioni Nimble. `BODY15_constrained_3D.xml` resta nel package ed è scelto per mantenere l'ordine BODY12/BODY15 dell'aggregatore; il nuovo `COCO_constrained_3D.xml` ha un ordine diverso. L'adattatore ripristina anche la copia iniziale del modello Nimble necessaria a `estimate_scale()` nella nuova API. `parameters.py` è spostato da `utils/` a `COMETH/parameters.py`; i limiti `Q_LOWER_BOUND`, `Q_UPPER_BOUND` e `QDOT_*` hanno la stessa forma usata dall'aggregatore. `BODY12.xml` corregge il bone del polso destro da `RElbow` a `RRadius`; il file `bsm.osim` resta disponibile e `bsm_upper.osim` è aggiunto.
 
 Revisioni verificate:
-- `66ea904` (`origin/main`, marzo 2026): funziona con l'adattatore di `unify-main` e il venv fissato;
+- `66ea904` (`origin/main`, marzo 2026): funziona con l'adattatore di `master` e il venv fissato;
 - `a5593b0` (gennaio 2025): compatibile con l'API precedente;
 - `a30895c` (30-07-2024): revisione vicina all'immagine di produzione v6.
 
@@ -285,17 +285,19 @@ $R panoptic wip-new $NEW                               # working tree
 - I vecchi risultati offline in `panoptic-toolbox/results/*.csv` (HOTA, 2024-25: COMETH meglio di befine) vengono da script offline (`sync_*_aggregator.py`) e da un'altra metrica. Non sono confrontabili con questo banco, che gira in tempo reale come in produzione.
 - La GT Panoptic è OpenPose triangolato, non marker: l'errore assoluto non è confrontabile col Vicon, i confronti fra metodi sì.
 
-**Confronto live `unify-main` (23-12-2026, input raw `/3d`; Vicon: 2 run per a–c, 1 per d–e; haggling: 1 run):**
+**Confronto live `master` (ex `unify-main`) (23-12-2026, input raw `/3d`, COMETH `origin/main` `66ea904`):**
 
-| Caso | Catena | Vicon mediano | Vicon PCK@10 | Haggling DetRe | DetPr | Cambi ID | MOTA | Mediano haggling |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| (a) | v6 `346fd94` + COMETH `a30895c` | 10,2 cm | 49% | 42% | 97% | 120 | 38% | 13,9 cm |
-| (b) | `unify-main` + COMETH `a5593b0` | 13,0 cm | 33% | 12% | 100% | 0 | 12% | 6,7 cm |
-| (c) | `unify-main` + COMETH `origin/main` `66ea904` | 13,0 cm | 33% | 12% | 100% | 0 | 12% | 6,8 cm |
-| (d) | `unify-main`, standard | 7,3 cm | 63% | 11% | 100% | 148 | 8% | 5,0 cm |
-| (e) | `bevibe_agg` working tree | 5,9 cm | 79% | 97% | 99% | 0 | 96% | 3,5 cm |
+| Catena | Vicon mediano | Vicon PCK@10 | Haggling DetRe | DetPr | Cambi ID | MOTA | Mediano haggling |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| v6 `346fd94` + COMETH `a30895c` (riferimento) | 10,2 cm | 49% | 42% | 97% | 120 | 38% | 13,9 cm |
+| `unify-main`, COMETH (2 giri Vicon) | 9,3 cm | 55–56% | 35% | 97% | 161 | 30% | 22,5 cm |
+| `unify-main`, standard | 5,8 cm | 80% | 98% | 97% | 328 | 88% | 3,8 cm |
+| `bevibe_agg` | 5,9 cm | 79% | 97% | 99% | 0 | 96% | 3,5 cm |
 
-DetRe bassa per COMETH e standard corrisponde a recall ridotta, anche se l'errore sui match rimasti è basso; COMETH `origin/main` ha pubblicato 929 messaggi e `a5593b0` 944, ma entrambi hanno DetRe 12%. `bevibe_agg` ha pubblicato 1.787 messaggi e conserva le prestazioni precedenti. Il test non include tutte le altre sequenze Panoptic; la misura live varia con il carico della macchina.
+- **Getter live:** la prima versione prendeva solo le code con timestamp identico al minimo, come `BasicJsonCommunication`. In live le camere non sono allineate al millisecondo, quindi ogni passo vedeva una sola camera: DetRe 12% per COMETH e 11% per standard. Ora il getter MQTT prende l'ultimo messaggio di ogni camera e scarta i precedenti, come la v6.
+- **COMETH:** con `origin/main` gira in live al livello della v6. Su Vicon fa un po' meglio, su haggling ha recall simile ma errore più alto. Resta lento con più persone: 263 messaggi in 60 s. Nel log compaiono una volta `ARPACK error 3` e molte righe `Removed <giunto>` stampate da COMETH.
+- **Standard (codice di `master`):** recall e precisione buone, ma 328 cambi di ID contro i 7–11 dell'aggregatore 2023 (`117e047`). È una regressione del tracking del 2024-25, non ancora indagata.
+- Il confronto con COMETH `a5593b0` è stato fatto solo con il getter vecchio. Le altre sequenze Panoptic non sono ancora state rifatte.
 
 #### Altre sequenze Panoptic (`bench/panoptic_<sequenza>/`)
 
@@ -356,10 +358,10 @@ Il deploy si fa cambiando il tag nel manifest di `ice-configuration` con una **m
 
 ---
 
-## 8. Nuova versione: aggregatore SMPL-X (branch `bevibe-aggregator`)
+## 8. Nuova versione: aggregatore SMPL-X (nata sul branch `bevibe-aggregator`, ora in `master`)
 
 **Decisioni dell'utente (11-12-2026):**
-- si lavora sul branch `bevibe-aggregator` di questo repo;
+- si lavorava sul branch `bevibe-aggregator`, ora unito in `master`;
 - **si parte da zero** e si provano **più metodi di fusione** e configurazioni, confrontati sui banchi Vicon (una persona, precisione) e Panoptic (più persone, tracking; sezione 6.4), senza dare per scontata né la fusione semplice né COMETH. Per Panoptic l'utente ha detto che non serve un input perfetto: serve un banco fisso uguale per tutti;
 - l'**uscita Kafka resta nel formato vecchio** (`{"timestamp", "con": [{"keypoints": 18x3, "body_id"}], "frame_ids"}`), perché la leggono il viewer e i consumatori OPERA;
 - i nodi edge possono pubblicare `format=both`: l'aggregatore può leggere sia `continuousState` sia `smplx`/`meta`.
