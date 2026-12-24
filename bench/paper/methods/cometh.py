@@ -22,7 +22,7 @@
 
 Thresholds and every other parameter: the defaults of the repository, chosen on the dev scenes only.
 
---offline: once the scene is over, each pose is corrected with those that came later (COMETH/smoother.py).
+--offline: writes also the version for recordings, with each pose corrected by those that came later (COMETH/smoother.py).
 
 This is the second version of mapik (label mapik2). The first one (label mapik: also a floor, a prior on the inclination of
 the pelvis, a forgetting that depends on the speed, a lateral error that grows with the distance, a network that guesses the
@@ -180,15 +180,13 @@ def engine(kind, method, off, prior):
 
 def smooth(ag, frames, prior):
     """Offline: replaces the poses in frames (one list per tick) with those corrected with the targets that came later."""
-    from COMETH.COMETH.smoother import keypoints, smooth as rts
+    from COMETH.COMETH.smoother import smooth as smooth_steps
     better = {}
     for s in ag.models:
         if s.steps:
-            lower, upper = np.minimum(s.q_l, prior.lower), np.maximum(s.q_u, prior.upper)
-            lower[:6], upper[:6] = -np.inf, np.inf
-            states = rts(s.steps, lower, upper)
+            poses = smooth_steps(s, prior)
             for tick, pose, i in s.poses:
-                better.setdefault(tick, []).append((pose, keypoints(s, states[i])))
+                better.setdefault(tick, []).append((pose, poses[i]))
     order, n = [ag.mapping.index(PARTS.index(j)) for j in C.JOINTS], 0
     for tick, new in better.items():
         for i, (who, x) in enumerate(frames[tick]):
@@ -204,13 +202,13 @@ def run(scene, ag, net, kind, cameras, max_ticks, offline=False):
     cams = scene.camera_subset(cameras)
     subscriber, snapshots = Subscriber(scene, cams), scene.snapshots(net, kind, cameras)
     ag.subscriber, ag.dynamic_skeletons, ag.last_step, ag.name = subscriber, [], None, -1
-    frames, seconds, errors = [], 0., 0
+    frames, later, seconds, errors = [], [], 0., 0
     ag.models = [] if offline else None
     for tick in range(min(len(scene), max_ticks or len(scene))):
         if tick and scene.segment[tick] != scene.segment[tick - 1]:
             ag.dynamic_skeletons, ag.last_step = [], None
             if offline:
-                smooth(ag, frames, ag.prior)
+                smooth(ag, later, ag.prior)
         ag.tick = tick
         subscriber.now = messages(scene, snapshots[tick], tick, kind)
         start = time.perf_counter()
@@ -223,9 +221,10 @@ def run(scene, ag, net, kind, cameras, max_ticks, offline=False):
                 traceback.print_exc()
         seconds += time.perf_counter() - start
         frames.append([(p['body_id'], np.array(p['keypoints'])[TO_12]) for p in (r or {}).get('con', [])])
+        later.append(list(frames[-1]))
     if offline:
-        smooth(ag, frames, ag.prior)
-    return frames, seconds, errors
+        smooth(ag, later, ag.prior)
+    return frames, later, seconds, errors
 
 
 def main():
@@ -241,7 +240,7 @@ def main():
     ap.add_argument('--set', default='', help='parameters of COMETH (MAP_*) or GlobalOption (COMETH_*), only for experiments')
     ap.add_argument('--label')
     ap.add_argument('--prior', default=PRIOR)
-    ap.add_argument('--offline', action='store_true', help='once the scene is over, correct each pose with those that came later')
+    ap.add_argument('--offline', action='store_true', help='write also the offline version (label + -offline)')
     a = ap.parse_args()
     off = [x for x in a.off.split(',') if x]
     assert set(off) <= set(OFF), off
@@ -250,7 +249,7 @@ def main():
         where = P if hasattr(P, k) else GO
         assert hasattr(where, k), k
         setattr(where, k, tuple(map(float, v.split('+'))) if '+' in v else float(v))
-    label = a.label or VERSION.get(a.method, a.method) + ('-offline' if a.offline else '') + ''.join('-' + x for x in off)
+    label = a.label or VERSION.get(a.method, a.method) + ''.join('-' + x for x in off)
     # One for all the scenes: Nimble gives other names to the dofs of the models loaded after the first ones are gone
     ag = engine(a.kind, a.method, off, a.prior)(None, 67., 67., False, None, False, logging.CRITICAL, False)
     for name in a.scenes:
@@ -258,10 +257,12 @@ def main():
         for net, cameras in [(n, c) for n in a.net.split(',') for c in a.cameras.split(',')]:
             if not os.path.exists(os.path.join(scene.root, '%s_%s.npz' % (net, a.kind))):
                 continue
-            if a.missing and os.path.exists(C.result_path(name, label, net, a.kind, cameras)):
+            if a.missing and os.path.exists(C.result_path(name, label + '-offline' * a.offline, net, a.kind, cameras)):
                 continue
-            frames, seconds, errors = run(scene, ag, net, a.kind, cameras, a.max_ticks, a.offline)
+            frames, later, seconds, errors = run(scene, ag, net, a.kind, cameras, a.max_ticks, a.offline)
             C.save_result(name, label, net, a.kind, cameras, frames, seconds)
+            if a.offline:
+                C.save_result(name, label + '-offline', net, a.kind, cameras, later, seconds)
             print('%s %s %s %s %s: %d ticks, %.1f ms/tick, %d errors' % (name, label, net, a.kind, cameras, len(frames),
                                                                          1000 * seconds / max(len(frames), 1), errors), flush=True)
 
