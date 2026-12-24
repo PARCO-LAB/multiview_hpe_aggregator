@@ -48,6 +48,7 @@ GROUPS = {              # scenes, networks, kinds, cameras
     'h36m_more': (['h36m_s1', 'h36m_s5', 'h36m_s7'], ['yolo26x', 'vitpose'], ['2d'], ['all', A + '+' + B]),
     'panoptic': (PAN, ['vitpose'], ['2d', '3d'], [F, 'k6+k10']),
     'hidden': (PAN, ['vitpose-occ'], ['2d', '3d'], [F, 'k6+k10']),
+    'h36m_five': (['h36m_s%d' % i for i in (1, 5, 6, 7, 8)], ['vitpose'], ['2d'], ['all', A + '+' + B]),
     'single': (PAN[:2] + ['h36m_s6', 'h36m_s8'], ['vitpose'], ['2d'], [F + ',' + 'all', 'k6+k10,' + A + '+' + B]),    # one person
 }
 CLASSES = ['person not detected', 'none', 'one', 'two', 'three or more']

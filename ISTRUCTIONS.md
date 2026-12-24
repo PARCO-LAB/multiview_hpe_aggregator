@@ -670,6 +670,92 @@ METHODS=mapik EXTRA=--offline bench/paper/run_cometh.sh 4 "vitpose" all h36m_s6 
 
 `mapik` (versione 1) si rifà dai commit congelati: aggregatore `2de6964`, COMETH `204c6e9`.
 
+#### Più soggetti, altri tre metodi e calibrazione dell'incertezza (24-12-2026)
+
+`mapik2` congelato, nessun parametro toccato dopo aver visto questi risultati.
+
+**Cinque soggetti di H36M mai usati** (S1, S5, S6, S7, S8; la prima ripresa di ogni azione, 74 in tutto, sincronizzazione controllata per ripresa e telecamera). mm / % entro 10 cm, ViTPose:
+
+| telecamere | mapik2 | mapik2-offline | mapik | qpik | mean | rpt | mvpose | pose2sim | cotton (offline) | kwon |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 4 | 40,6 / 98,4 | **40,5 / 98,5** | 42,6 / 97,7 | 58,1 / 87,9 | 46,4 / 95,9 | 46,8 / 95,7 | 49,0 / 94,3 | 42,6 / 97,7 | 43,3 / 97,6 | 57,4 / 91,1 |
+| 3 | 45,5 / 96,5 | **44,7 / 96,9** | 49,8 / 94,3 | 62,9 / 86,0 | 53,6 / 92,0 | 58,1 / 90,6 | 65,9 / 77,1 | 52,9 / 93,4 | – | – |
+| 2 | 50,6 / 94,3 | **49,4 / 95,0** | 57,0 / 90,9 | 67,6 / 83,7 | 54,0 / 88,1 | 64,2 / 88,2 | – | 57,0 / 91,0 | 52,4 / 94,2 | 77,6 / 79,2 |
+
+Ripresa per ripresa (`takes.py`, media di YOLO26x e ViTPose; Cotton solo ViTPose), differenza di `mapik2` in mm e riprese in cui è migliore:
+
+| telecamere | pose2sim | rpt | mean | mapik | cotton |
+|---|---|---|---|---|---|
+| 4 | -1,7 (71/74) | -5,6 (74/74) | -4,1 (72/74) | -1,6 (73/74) | -2,3 (58/74) |
+| 3 | -8,1 (71/74) | -12,2 (73/74) | -6,3 (71/74) | -3,6 (71/74) | – |
+| 2 | -8,9 (71/74) | -15,9 (73/74) | -3,4 (70/74) | -5,8 (74/74) | -2,1 (62/74) |
+
+Il segno è lo stesso in ognuno dei cinque soggetti. Con YOLO26x e 2 telecamere la media semplice ha un errore medio più basso (50,8 contro 52,1 mm) ma l'84,7% dei giunti entro 10 cm contro il 92,9%: i giunti che non dà non contano nell'errore.
+
+**Metodi aggiunti** (ambienti in `~/.cache/paper/`, tutte le scelte nell'intestazione di ogni file):
+
+- `kwon.py` (Kwon, Tanke, Gall, ACCV 2020: filtro bayesiano a particelle con modello di moto appreso). Codice e pesi degli autori. Vuole le mappe di OpenPose: sono costruite dai nostri punti 2D, quindi è il loro metodo **adattato**, non la loro catena. Il paper non era scaricabile: i parametri vengono dal codice, non sono verificati sul testo.
+- `cotton.py` (Cotton 2025, arXiv 2502.06486: distribuzione a posteriori sugli angoli di un modello biomeccanico, ottimizzata su tutta la registrazione). Modello e rete dal loro codice (AGPL, solo letto), l'ottimizzazione è **riscritta dal paper**. Una sola persona, a posteriori.
+- `voxelpose.py` (Faster-VoxelPose, ECCV 2022). Codice e pesi degli autori, dalle immagini. Addestrato sulle camere HD 3, 6, 12, 13, 23 di Panoptic: sui Kinect è fuori dal suo dominio; `160422_ultimatum1` è tra le sue sequenze di addestramento (lo favorisce). Non è applicabile a H36M senza riaddestrarlo.
+
+Panoptic, mm / % entro 10 cm; tra parentesi la % di persone inesistenti, se sopra 10. `mapik2` e `kwon` con ViTPose:
+
+| scena, Kinect | mapik2 | pose2sim | kwon | voxelpose |
+|---|---|---|---|---|
+| office1, 5 | **28,2 / 100** | 30,6 / 99,2 | 34,6 / 99,9 | 37,6 / 95,8 |
+| office1, 3 | **29,9 / 99,9** | 35,2 / 97,6 | 42,2 / 97,6 | 42,0 / 93,7 |
+| office1, 2 | **44,1 / 96,4** | 49,6 / 92,4 | 54,6 / 90,2 | 51,3 / 92,8 (44) |
+| office2, 5 | **42,5 / 97,6** | 43,0 / **97,6** | 49,4 / 95,8 | 66,4 / 91,0 |
+| office2, 3 | **45,0 / 95,7** | 52,2 / 90,9 | 75,2 / 85,4 | 88,4 / 81,6 |
+| office2, 2 | **67,3 / 85,4** | 75,6 / 76,6 | 96,9 / 70,6 | 115,1 / 67,0 (58) |
+| haggling, 5 | **37,7 / 98,9** | 39,2 / 98,5 (19) | 43,7 / 96,9 | 44,8 / 95,7 |
+| haggling, 3 | **37,7 / 97,4** | 48,5 / 90,5 (19) | 48,2 / 92,9 | 44,8 / 94,2 |
+| haggling, 2 | **68,8 / 77,6** | 123,0 / 69,7 (21) | 89,9 / 60,7 | 85,2 / 68,3 (45) |
+| ultimatum, 5 | **47,4 / 96,4** | 49,5 / 95,4 | memoria esaurita (9 GB) | 58,1 / 95,3 |
+| ultimatum, 3 | **50,2 / 93,3** | 59,9 / 88,6 | 62,6 / 62,5 (23) | 66,0 / 87,6 (17) |
+| ultimatum, 2 | **88,0 / 73,7** | 101,0 / 64,1 | 104,1 / 62,1 | 130,1 / 52,6 (39) |
+
+Con le 5 camere HD di addestramento, su office2, VoxelPose fa 44,9 mm (mediana 19,8) contro 24,8 di `mapik2`. Con 5 o 10 Kinect trova però le persone meglio di tutti (F1 99,6 contro 98,3 e 95,5 di `mapik2`).
+
+**Calibrazione dell'incertezza** (`calibration.py`; parametri in `calibration.json`, stimati solo sulle quattro scene `dev_*` e salvati nel commit `2fd58d0` prima dei test). La covarianza interna di `mapIK` è troppo larga dove le camere sono tante e troppo stretta in pochi casi. Quella calibrata è `scale[n] S + common² I`, con `n` le camere che hanno visto il giunto (0, 1, 2, 3 o più) e code di una t di Student. In COMETH la dà `keypoint_error()`; la stima della posa non cambia.
+
+| test | errori dentro la regione al 50 / 90 / 95% |
+|---|---|
+| H36M, cinque soggetti, 4 / 2 telecamere | 48 / 90 / 95 e 58 / 92 / 96 |
+| tools1, RGB, 6 / 3 / 2 | 72 / 97 / 99, 61 / 95 / 98, 66 / 97 / 99 |
+| Panoptic (4 scene), RGB, 5 / 2 | 37 / 94 / 97 e 48 / 86 / 91 |
+| Panoptic (4 scene), Kinect 3D, 5 / 2 | 43 / 95 / 97 e 51 / 85 / 90 |
+| Panoptic con arti nascosti, RGB, 5 / 2 | 41 / 95 / 97 e 51 / 87 / 92 |
+
+Confronto con gli altri metodi che danno un'incertezza, scene a una persona. "Margine": quanto lontano deve stare un robot perché l'errore lungo una direzione orizzontale lo superi l'1% delle volte, riscalando ogni metodo a posteriori alla stessa sicurezza:
+
+| | regione al 95%, 4 camere | 2 camere | margine, 4 camere | 2 camere |
+|---|---|---|---|---|
+| mapik2 calibrato | 95% | 96% | 5,8 cm | 8,5 cm |
+| cotton | 39% | 67% | 8,0 cm | 10,6 cm |
+| kwon | 92% | 85% | 11,7 cm | 16,6 cm |
+
+(H36M, cinque soggetti.) Le covarianze di Cotton e Kwon sono quelle del metodo, non calibrate: Cotton segnala lo stesso eccesso di fiducia nel suo articolo. Il margine invece non dipende dalla scala.
+
+**Limiti da dichiarare:**
+
+- **Contare le camere basta quasi sempre.** Una varianza fissa per ogni numero di camere che vedono il giunto (`views`, stimata allo stesso modo) copre altrettanto bene. La covarianza della posa aggiunge qualcosa con due camere RGB e occlusioni: margine più stretto del 14–17% su office2, haggling e ultimatum. Negli altri casi è alla pari, con 2 Kinect a volte un po' peggio.
+- **Scene di Panoptic non del tutto indipendenti:** haggling e ultimatum1 sono altri minuti di sequenze usate per la calibrazione. Nuovi davvero sono office1, office2, tools1 e H36M; il guadagno con due RGB, tra questi, si vede solo su office2 (l'unico con molte occlusioni).
+- **Persone che nessuna camera rileva:** la regione al 90% ne contiene il 15–35%. Lo scheletro segue i rilevamenti di un vicino: è un errore di associazione, che la covarianza non può sapere.
+- L'errore di ogni giunto è poco correlato con quello previsto (0–0,4 su Panoptic, negativo su H36M con 4 camere): lì domina la differenza tra il punto della rete e quello della verità a terra.
+- La calibrazione vale per punti 2D simili a quelli di YOLO26 e ViTPose; non è stata provata con Multi-HMR.
+- È un margine calcolato a tavolino: nessun robot, e nessuna garanzia ai fini delle norme di sicurezza.
+
+```bash
+METHODS=mapik EXTRA=--covariance bench/paper/run_cometh.sh 3 "vitpose" all h36m_s1       # scrive anche .cov.npz
+.venv/bin/python bench/paper/calibration.py test h36m_five --method mapik2               # o cotton, kwon
+.venv/bin/python bench/paper/report.py --only h36m_five,learned
+```
+
+`mapik2` è migliore di Kwon in 74 riprese su 74 (-16,6 mm con 4 telecamere, -27,2 con 2).
+
+Attenzione alla RAM: Kwon con molte persone supera i 7 GB, e più metodi insieme hanno esaurito i 31 GB di parco06 e fatto chiudere anche T3 Code.
+
 #### Versione 1 (`mapik`): primi test
 
 La configurazione è stata congelata prima di questi test (aggregatore `2de6964`, COMETH `204c6e9`).
