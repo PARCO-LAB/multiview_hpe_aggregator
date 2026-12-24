@@ -1,12 +1,19 @@
 """Scenes of the comparison: cameras, ticks and ground truth (no detections: detect.py makes them from frames.json).
 
-    ~/collaborice_ws/.venv/bin/python bench/paper/make_scenes.py panoptic|panoptic2|shelf|dev
+    ~/collaborice_ws/.venv/bin/python bench/paper/make_scenes.py panoptic|panoptic2|shelf|dev|panoptic3|campus
 
 - panoptic (test): office1 and office2 (one person); haggling and ultimatum1 on minutes that were never used to choose any
   parameter of COMETH, seen by all the 10 Kinects (5 of them never used either); office2 also by the 31 HD cameras.
 - panoptic2 (test of the second version): tools1, one or two people, never used before.
 - shelf: the frames of bench/shelf (290-600, the usual test range, and 2350-3199).
 - dev: the scenes on which the parameters of mapIK were chosen, from the recordings already made (yolo26s, vitpose).
+- panoptic3 (blind test, opened after every method was frozen): haggling2 (170407_haggling_a1, 11391-13190, 3 people
+  with IDs never seen in the other haggling scenes, Kinects 1-10) and ultimatum2 (160422_ultimatum1, 21600-23399, 7
+  people, Kinects 1-10). Not built: 160906_band4. Its Kinect videos have no synctables on the NAS, and the band stands
+  still (about 1.2 px of motion per frame): no window of the video reachable from its ground truth fixes the lag of a
+  camera to one frame (the 2D match is flat over 80 frames of lag).
+- campus (test, Campus Seq1, 3 RGB cameras, 2D only): every annotated frame, so the protocol's 350-470 and 650-750
+  (one-based) are inside. Its 3D annotation reprojects onto the 2D one (checked before use).
 
 frames.json: {"kind", "source": [per camera], "frame": [T x C, -1 = missing]}. Ticks at 15 Hz (25 on Shelf). The Kinects are
 not synchronised: each tick takes the frame closest in time (up to 17 ms away).
@@ -34,6 +41,10 @@ TEST = {'panoptic_office1': ('170915_office1', 3452, 5252), 'panoptic_office2': 
 TEST2 = {'panoptic_tools': ('161029_tools1', 3500, 5300)}
 DEV = {'dev_haggling': 'panoptic', 'dev_ultimatum': 'panoptic_160422_ultimatum1', 'dev_sports': 'panoptic_161029_sports1',
        'dev_build': 'panoptic_161029_build1'}
+TEST3 = {'panoptic_haggling2': ('170407_haggling_a1', 11391, 13190), 'panoptic_ultimatum2': ('160422_ultimatum1', 21600, 23399)}
+CAMPUS = os.path.join(NAS, 'CampusSeq1')
+CAMPUS_JOINTS = dict(zip(['right_ankle', 'right_knee', 'right_hip', 'left_hip', 'left_knee', 'left_ankle', 'right_wrist',
+                          'right_elbow', 'right_shoulder', 'left_shoulder', 'left_elbow', 'left_wrist'], range(12)))  # ReadMe order
 
 
 def frames_json(name, **k):
@@ -139,6 +150,57 @@ def from_bench(name, bench, dataset, rate, nets):
     print(name, len(ticks), 'ticks', len(gaps) + 1, 'segments', C.Scene(name).nets('2d'), C.Scene(name).nets('3d'), flush=True)
 
 
+def campus(name='campus'):
+    """Campus Seq1 (Belagiannis et al.): 3 RGB cameras, 25 fps, 2D only. Every annotated frame is kept, so the usual
+    protocol's 350-470 and 650-750 (one-based) are among them. Checked on all the annotated frames: the 3D annotation,
+    projected with P0..P2, lies within 1 px (median) of the 2D annotation of cameras 0 and 1 (and exactly on camera 2)."""
+    import scipy.io as sio
+    from scipy.linalg import rq
+    a3 = sio.loadmat(os.path.join(CAMPUS, 'actorsGT.mat'), squeeze_me=False)['actor3D'][0]
+    F, order = a3[0].shape[0], [CAMPUS_JOINTS[j] for j in C.JOINTS]
+    pose = np.full((F, 3, 12, 3), np.nan)                 # metres, z up (the head is 1.9 m above the ankles)
+    for p in range(3):
+        for f in range(F):
+            if a3[p][f, 0].size:
+                pose[f, p] = np.asarray(a3[p][f, 0], float)[order]
+    annotated = np.flatnonzero((np.isfinite(pose).all(-1).sum(-1) >= 6).any(1))
+    runs = np.split(annotated, np.flatnonzero(np.diff(annotated) > 25) + 1)   # a gap of more than 1 s: a new segment
+    t, seg, gt, frame = [], [], [], []
+    for k, run in enumerate(runs):
+        times = np.arange(run[0], run[-1] + 1) * 40.0      # ms at 25 fps
+        people = [{p: pose[f, p] for p in range(3)} for f in range(run[0], run[-1] + 1)]
+        ticks = np.arange(times[0], times[-1], 1000 / 15)
+        t.append(ticks)
+        seg.append(np.full(len(ticks), k))
+        gt.append(at_ticks(times, people, ticks))
+        frame.append(np.round(ticks / 40.0).astype(int))
+    K, E, names = [], [], []
+    for c in range(3):
+        P = np.loadtxt(os.path.join(CAMPUS, 'Calibration', 'P%d.txt' % c))
+        k, r = rq(P[:, :3])
+        d = np.diag(np.sign(np.diag(k)))
+        k, r = k @ d, d @ r                                 # positive focal lengths: P[:, :3] = k r
+        k = k / k[2, 2]
+        m = np.linalg.solve(k, P[:, :3])                    # = s R, R a rotation
+        s = np.linalg.norm(m[0])
+        R, tv = m / s, np.linalg.solve(k, P[:, 3]) / s
+        assert np.linalg.det(R) > 0
+        e = np.eye(4)
+        e[:3, :3], e[:3, 3] = R.T, -R.T @ tv
+        K.append(k)
+        E.append(e)
+        files = sorted(f for f in os.listdir(os.path.join(CAMPUS, 'Camera%d' % c)) if f.endswith('.png') and not f.startswith('.'))
+        assert files == ['campus4-c%d-%05d.png' % (c, f) for f in range(F)]
+        names.append(files)
+    t, seg, gt = np.concatenate(t), np.concatenate(seg), np.concatenate(gt)
+    frame = np.repeat(np.concatenate(frame)[:, None], 3, axis=1)
+    C.write_scene(name, 'campus', ['cam%d' % c for c in range(3)], K, E, [[360, 288]] * 3, t, seg,
+                  ['campus_%d' % k for k in range(len(runs))], gt)
+    frames_json(name, kind='images', source=[os.path.join(CAMPUS, 'Camera%d' % c) for c in range(3)], frame=frame.tolist(),
+                names=names, dist=[None] * 3)
+    print(name, len(t), 'ticks in', len(runs), 'segments', frame.shape, flush=True)
+
+
 if __name__ == '__main__':
     what = sys.argv[1]
     if what == 'panoptic':
@@ -157,3 +219,8 @@ if __name__ == '__main__':
     if what == 'dev':
         for n, b in DEV.items():
             from_bench(n, b, 'panoptic', 15, {'yolo26s': 'yolo26s', 'vitpose': 'vitpose', 'multihmr': 'multihmr', 'new': 'rtmpose'})
+    if what == 'panoptic3':
+        for n, v in TEST3.items():
+            panoptic(n, *v)
+    if what == 'campus':
+        campus()
