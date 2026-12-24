@@ -495,6 +495,8 @@ Dati: `~/nas/HUMAN_MODEL/AMASS_torque_nomuscles`, un CSV per sequenza con angoli
 
 ### 6.10 COMETH: telecamere, memoria e prior nello stesso problema, `mapIK` (23-12-2026)
 
+> Dal branch `paper` di COMETH vale la versione 2 (§6.12): senza pavimento, inclinazione del bacino, dipendenza dalla velocità ed errore laterale 0,01 D. I numeri qui sotto sono della prima.
+
 COMETH branch `pose-prior`, aggregatore branch `cometh-prior`. `mapIK` cerca la posa più probabile dati le telecamere, la posa precedente e il prior, ognuno pesato con la sua incertezza, dentro i limiti di posizione, velocità e pavimento. Resta un QP convesso per iterazione, risolto dallo stesso solutore di `qpIK`. **È spento di default**: si accende con `[GENERAL] cometh-prior=<file npz>`; senza, l'uscita è identica byte per byte a prima (vicon, panoptic, shelf).
 
 - **Telecamere:** ogni punto ha una covarianza 3×3, precisa di lato (0,01 D) e larga lungo il raggio (0,02 + 0,005 D²), più 3 cm di errore comune. I punti lontani dalla posa pesano meno. Serve la posizione delle camere (messaggi `meta`); senza, l'incertezza è uguale in ogni direzione.
@@ -583,7 +585,94 @@ Vicon con i soli punti 2D è misurato solo offline. L'ingresso 3D con `mapIK` su
 
 ### 6.12 Confronto con la letteratura per il paper (`bench/paper/`, 24-12-2026)
 
-Aggregatore branch `paper-bench`, COMETH branch `paper`. Tutti i metodi partono dagli stessi punti 2D (o 3D) salvati e si misurano allo stesso modo (`common.py`, 12 giunti). La configurazione di `mapIK` è stata congelata prima dei test (aggregatore `2de6964`, COMETH `204c6e9`).
+Aggregatore branch `paper-bench`, COMETH branch `paper`. Tutti i metodi partono dagli stessi punti 2D (o 3D) salvati e si misurano allo stesso modo (`common.py`, 12 giunti). 
+
+Il metodo da proporre è la **versione 2** di `mapIK` (`mapik2`), qui sotto. La versione 1 (`mapik`) è quella dei test aperti per primi; le sue tabelle seguono più avanti.
+
+#### Versione 2 (`mapik2`) e uscita offline (`mapik2-offline`)
+
+**Cosa cambia**, scelto solo sulle scene di sviluppo (COMETH `b56e62e`, aggregatore `e7580a8`):
+
+- tolti pavimento, inclinazione del bacino, oblio che dipende dalla velocità, rete sui giunti nascosti, limiti articolari appresi;
+- tolto l'errore laterale che cresce con la distanza (`MAP_LATERAL_SD`). Resta quello lungo il raggio per le telecamere di profondità;
+- gli altri parametri (oblio, scostamenti, robustezza, errore dei keypoint, correlazione) variati uno alla volta in RGB: differenze di pochi decimi di mm con tutte le telecamere, quindi lasciati com'erano. In 3D provati solo oblio e errore laterale.
+
+L'ipotesi sull'errore laterale era nata guardando i test della versione 1. Per questo `mapik2` ha un **secondo test**, con scene mai usate e aperte dopo il commit: H36M S6 e S8 (la prima ripresa di ogni azione, 30 in tutto) e Panoptic `161029_tools1` (1–2 persone, Kinect 1–6: gli altri sono mancanti o danneggiati sul NAS).
+
+**Offline** (`COMETH/smoother.py`, `methods/cometh.py --offline`): alternativa per le registrazioni, non la proposta principale. Cerca la sequenza di pose più probabile dati tutti i fotogrammi, anche i successivi (Gauss-Newton su tutta la sequenza, un passaggio avanti e uno indietro per iterazione), con gli stessi termini di `mapIK` e nessun parametro in più. Va confrontata con Pose2Sim, che filtra avanti e indietro. La prima stesura (una sola correzione lineare) sui vecchi test non migliorava l'errore; è stata sostituita guardando le scene di sviluppo, prima di aprire il secondo test (COMETH `0df5ca9`, aggregatore `b7c3688`).
+
+**Secondo test**, errore medio (mm) / giunti entro 10 cm (%), ViTPose:
+
+| | mapik2 | mapik2-offline | mapik | qpik | mean | rpt | mvpose | pose2sim |
+|---|---|---|---|---|---|---|---|---|
+| H36M S6+S8, 4 | 38,8 / 97,0 | **38,6 / 97,3** | 40,6 / 96,4 | 63,5 / 83,4 | 45,1 / 94,6 | 45,9 / 94,1 | 47,2 / 93,1 | 41,0 / 96,3 |
+| H36M S6+S8, 3 | 43,7 / 95,4 | **43,1 / 95,8** | 46,7 / 94,3 | 68,0 / 81,6 | 52,2 / 90,9 | 56,6 / 89,4 | 66,4 / 75,1 | 52,2 / 92,2 |
+| H36M S6+S8, 2 | 49,1 / 93,6 | **48,4 / 94,1** | 55,3 / 90,9 | 73,9 / 78,8 | 53,8 / 87,1 | 62,9 / 87,7 | – | 56,3 / 90,1 |
+| tools1, 6 | 28,8 / 99,3 | 29,2 / **99,5** | 29,3 / 99,2 | 40,3 / 98,8 | 31,3 / 99,1 | 29,7 / 99,2 | 40,9 / 96,6 | **28,3** / 97,5 |
+| tools1, 3 | 39,5 / 95,8 | 40,6 / **96,2** | **39,0** / 95,6 | 51,3 / 92,7 | 41,0 / 94,1 | 45,6 / 91,7 | 50,2 / 84,1 | 43,4 / 92,6 |
+| tools1, 2 | 44,1 / 94,0 | 43,1 / **94,9** | 44,5 / 93,9 | 54,1 / 90,6 | **42,8** / 90,0 | 50,3 / 88,4 | 49,3 / 66,1 | 48,1 / 91,8 |
+
+| tools1, Kinect (3D) | mapik2 | mapik2-offline | mapik | qpik | mean | openptrack |
+|---|---|---|---|---|---|---|
+| 6 | **29,9** / 98,3 | 30,4 / **98,5** | 30,7 / 98,1 | 42,6 / 96,4 | 33,6 / 97,1 | 93,5 / 67,6 |
+| 3 | 36,0 / 95,9 | **35,7 / 96,1** | 36,4 / 95,7 | 52,4 / 90,9 | 44,6 / 91,1 | 98,5 / 62,2 |
+| 2 | 43,4 / 94,2 | **42,3 / 94,6** | 45,8 / 93,2 | 68,3 / 78,4 | 66,7 / 79,7 | 111,7 / 57,1 |
+
+- **Ripresa per ripresa** (`takes.py`, H36M S6+S8, 30 riprese, 4 / 2 telecamere): `mapik2` meglio di Pose2Sim di 2,2 / 7,1 mm e di RPT di 6,9 / 14,4 mm, in 30 riprese su 30; meglio di `mapik` di 2,1 / 6,7 mm (29 e 30 su 30). I soggetti però sono solo due.
+- **Media semplice con 2 telecamere:** su tools1 ha un errore medio più basso, ma dà meno giunti e quelli mancanti non contano nell'errore.
+
+**Primi test, a posteriori** (la modifica principale era stata suggerita da questi stessi test: vanno dichiarati così). RGB, ViTPose:
+
+| | mapik2 | mapik2-offline | mapik | rpt | pose2sim |
+|---|---|---|---|---|---|
+| H36M S9+S11, 4 | 40,5 / **99,1** | **40,0** / 99,0 | 41,7 / 98,7 | 48,8 / 95,9 | 43,0 / 98,4 |
+| H36M S9+S11, 2 | 52,2 / 94,2 | **51,0 / 94,7** | 56,0 / 92,1 | 69,6 / 87,7 | 60,3 / 90,6 |
+| Shelf, 5 | **51,9** / 91,7 | 52,2 / **91,8** | 52,8 / 91,4 | 54,3 / 90,9 | 52,0 / 91,2 |
+| Shelf, 3 | 53,6 / 90,8 | **53,5 / 91,0** | 54,5 / 90,3 | 61,3 / 88,3 | 56,2 / 89,9 |
+| OpenCap, 5 | **36,7** / 97,1 | 37,2 / 97,0 | 36,9 / 97,0 | 38,3 / **97,5** | **36,7 / 97,5** |
+| OpenCap, 2 | 39,9 / 93,1 | 40,0 / 93,3 | 40,8 / 92,9 | 41,9 / **93,9** | **39,5 / 93,9** |
+| Panoptic, 10 | **39,6** / 97,6 | 39,8 / 97,6 | 40,5 / 97,5 | 39,9 / **97,7** | 40,5 / 97,1 |
+| Panoptic, 5 | **42,9 / 97,4** | 43,0 / 97,4 | 44,6 / 97,1 | 45,4 / 96,3 | 44,8 / 96,6 |
+| Panoptic, 3 | 45,0 / 95,0 | **44,2 / 95,4** | 46,6 / 94,6 | 58,8 / 86,7 | 54,3 / 90,1 |
+| Panoptic, 2 | 77,4 / 77,8 | **75,8 / 78,6** | 77,5 / 77,4 | 109,8 / 57,8 | 98,7 / 69,2 |
+
+Kinect (3D) con 10 / 5 / 3 / 2 telecamere: `mapik2` 41,4 / 43,3 / 49,0 / 78,0 mm, offline 43,3 / 43,7 / 48,4 / 77,9, `mapik` 42,1 / 44,6 / 51,6 / 76,1.
+
+**Quando usare l'offline:** poche telecamere o giunti nascosti (Panoptic con arti nascosti, 2 RGB: 81,5 → 78,8 mm), e quando serve un movimento fluido (errore di accelerazione più basso nella maggior parte dei casi, di solito del 5–30%). Con molte telecamere l'errore medio resta uguale o peggiora un po'. Il caso peggiore è Panoptic con 10 Kinect: +1,9 mm, per salti di 15–25 cm in pochi istanti. Non è mancata convergenza: con 20 iterazioni i salti restano.
+
+**Dove `mapik2` è peggiore di `mapik`:** Panoptic con 2 Kinect (+1,9 mm), arti nascosti con 2 RGB (+2,5 mm; serviva la rete) e punti 2D di Multi-HMR su Panoptic (153 contro 133 mm con 10 telecamere).
+
+**Ablation di `mapik2`** (primi test, ViTPose, mm / %; `run_ablation.sh`):
+
+| | RGB 5 | RGB 2 | nasc RGB 2 | 3D 5 | 3D 2 | OpenCap 2 | H36M S11 2 |
+|---|---|---|---|---|---|---|---|
+| completo | 42,9 / 97,4 | 77,4 / 77,8 | 81,5 / 76,4 | 43,3 / 97,2 | 78,0 / 80,9 | 39,9 / 93,1 | 49,9 / 95,1 |
+| offline | 43,0 / 97,4 | 75,8 / 78,6 | 78,8 / 78,0 | 43,7 / 97,3 | 77,9 / 81,1 | 40,0 / 93,3 | 48,9 / 95,5 |
+| senza memoria | 47,5 / 95,5 | 93,4 / 72,4 | 97,3 / 69,9 | 47,8 / 95,6 | 80,6 / 76,8 | 65,9 / 80,2 | 67,8 / 86,9 |
+| senza prior | 43,1 / 97,4 | 83,1 / 75,8 | 87,2 / 73,4 | 43,7 / 97,1 | 82,4 / 79,5 | 39,6 / 93,1 | 57,1 / 91,3 |
+| senza scostamenti dei keypoint | 50,1 / 96,0 | 84,1 / 75,2 | 87,1 / 69,3 | 51,9 / 94,6 | 82,4 / 76,3 | 39,8 / 92,9 | 49,2 / 94,7 |
+| senza pesi robusti | 45,5 / 96,7 | 76,6 / 76,3 | 78,3 / 74,8 | 46,1 / 96,0 | 89,2 / 77,8 | 39,7 / 93,2 | 51,5 / 94,4 |
+| senza confidenze | 44,0 / 97,3 | 77,9 / 76,4 | 83,3 / 74,7 | – | – | 40,0 / 93,0 | 52,5 / 93,8 |
+| stesso peso in ogni direzione | – | – | – | 47,3 / 96,0 | 82,1 / 78,2 | – | – |
+| senza profondità (solo raggi) | – | – | – | 45,4 / 97,0 | 105,7 / 64,8 | – | – |
+| senza limiti articolari | 43,2 / 97,2 | 76,6 / 77,6 | 80,6 / 76,0 | 43,6 / 97,0 | 78,6 / 80,4 | 39,9 / 93,1 | 54,0 / 92,9 |
+| senza correlazioni nel prior | 42,9 / 97,5 | 78,1 / 77,1 | 81,4 / 75,7 | 44,1 / 96,8 | 78,2 / 80,6 | 40,7 / 92,7 | 51,1 / 94,8 |
+
+La memoria è la parte che conta di più; il prior con due telecamere; scostamenti e pesi robusti con cinque. Le correlazioni del prior contano poco (al massimo 1,2 mm).
+
+**Dal vivo** (una corsa ciascuno, nessun errore nei log): `cometh-rgb` su ultimatum1 (7 persone, YOLO26s) 4,5 cm di mediana, nessuno scambio di identità, 953 messaggi (versione 1: 4,8, 0, 937). Vicon in 3D 4,3 cm di mediana (versione 1: 4,6).
+
+```bash
+METHODS=mapik EXTRA=--offline bench/paper/run_cometh.sh 4 "vitpose" all h36m_s6     # scrive mapik2 e mapik2-offline
+.venv/bin/python bench/paper/report.py --only h36m_new,tools --metrics mpjpe,pck100,accel
+# scene del secondo test: make_scenes.py panoptic2; make_h36m_full.py S6 S8, poi di nuovo con --first-takes
+```
+
+`mapik` (versione 1) si rifà dai commit congelati: aggregatore `2de6964`, COMETH `204c6e9`.
+
+#### Versione 1 (`mapik`): primi test
+
+La configurazione è stata congelata prima di questi test (aggregatore `2de6964`, COMETH `204c6e9`).
 
 **Scene di test** (nessun parametro nostro è stato scelto qui):
 
@@ -666,15 +755,15 @@ Panoptic con i Kinect (3D, ViTPose):
 | senza prior, con i limiti appresi | 44,5 | 85,9 | 88,9 | 44,9 | 80,0 | 40,3 | 54,2 |
 
 - **Contano:** la memoria più di tutto; il prior con 2 telecamere; scostamenti, confidenze e pesi robusti.
-- **Non contano:** inclinazione del bacino, pavimento, dipendenza dalla velocità. Si possono togliere.
-- **Ipotesi sbagliata:** con le RGB l'errore laterale non cresce con la distanza (`MAP_LATERAL_SD`). Toglierlo migliora quasi ovunque, anche sulle scene di sviluppo (−1,5 mm con 5 telecamere). Scoperto sui test: da cambiare nella prossima versione, non nelle tabelle. Con questa modifica (`--off cov`, a posteriori, ViTPose): H36M 40,4 con 4 telecamere e 52,5 con 2; Shelf 51,9; Panoptic 39,7 / 42,9 / 44,6 / 76,4 con 10 / 5 / 3 / 2; OpenCap 36,7 e 39,9. Per i Kinect invece la direzione conta e va tenuta.
+- **Non contano:** inclinazione del bacino, pavimento, dipendenza dalla velocità. Tolti nella versione 2.
+- **Ipotesi sbagliata:** con le RGB l'errore laterale non cresce con la distanza (`MAP_LATERAL_SD`). Toglierlo migliora quasi ovunque, anche sulle scene di sviluppo (−1,5 mm con 5 telecamere). Scoperto sui test: cambiato nella versione 2, non in queste tabelle. Con questa modifica (`--off cov`, a posteriori, ViTPose): H36M 40,4 con 4 telecamere e 52,5 con 2; Shelf 51,9; Panoptic 39,7 / 42,9 / 44,6 / 76,4 con 10 / 5 / 3 / 2; OpenCap 36,7 e 39,9. Per i Kinect invece la direzione conta e va tenuta.
 
 **Limiti articolari appresi** (Keyvanian et al., Humanoids 2023: one-class SVM; `joint_limits.py`, vincolo nell'IK invece della sola verifica). Su AMASS solo il 29–42% del volume fra minimo e massimo è una posa umana, e il 96–98% delle pose di soggetti mai visti sta dentro. Nell'IK però non cambiano nulla se c'è il prior gaussiano; al posto del prior ne recuperano una parte.
 
 **Prior da reti neurali su AMASS.** Su soggetti mai visti battono la gaussiana (giunti nascosti: −18% da una posa sola, −28% con il tempo). Dentro l'IK:
 
 - mistura di gaussiane e rete sugli angoli: peggio della gaussiana sulle scene di sviluppo (107 e 116–130 mm contro 101 sui giunti nascosti), perché gli angoli stimati dall'IK non sono quelli della motion capture. Tolte dal codice.
-- rete sui keypoint, usata come telecamera virtuale (`hidden_keypoints.py`): sullo sviluppo −8% con 2 telecamere insieme a un oblio più rapido. Sui test 1–2 mm quando gli arti sono nascosti, ma +5,7 mm con 2 RGB e tutto visibile. Non è il motivo per cui il metodo è buono; per la prossima versione conviene spegnerla.
+- rete sui keypoint, usata come telecamera virtuale (`hidden_keypoints.py`): sullo sviluppo −8% con 2 telecamere insieme a un oblio più rapido. Sui test 1–2 mm quando gli arti sono nascosti, ma +5,7 mm con 2 RGB e tutto visibile. Non è il motivo per cui il metodo è buono: tolta nella versione 2.
 
 **3D stimato da RGB** (Multi-HMR): i parametri della profondità valgono per i Kinect. Con l'incertezza misurata sulle scene di sviluppo (0,3 m, riga `mapik+mono`) OpenCap a 5 telecamere passa da 153 a 65 mm. Usarne solo i punti 2D è ancora meglio o uguale (63 mm; con 2 telecamere 70 contro 171).
 
