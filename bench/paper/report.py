@@ -32,10 +32,12 @@ DATASETS = {            # scenes, sets of cameras, networks
     ], ['yolo26x', 'vitpose']),
     # Opened after mapik2 was chosen
     'h36m_new': (['h36m_s6', 'h36m_s8'], ['all', 'c54138969+c55011271+c58860488', 'c54138969+c55011271'], ['yolo26x', 'vitpose']),
+    'h36m_more': (['h36m_s1', 'h36m_s5', 'h36m_s7'], ['all', 'c54138969+c55011271+c58860488', 'c54138969+c55011271'], ['yolo26x', 'vitpose']),
+    'learned': (PANOPTIC, ['all', FIVE, THREE, TWO], ['images', 'vitpose']),        # VoxelPose, from the images
     'tools': (['panoptic_tools'], ['all', 'k1+k3+k5', 'k1+k5'], ['yolo26x', 'vitpose']),
     'dev': (['dev_haggling', 'dev_ultimatum', 'dev_sports', 'dev_build'], ['all', THREE, TWO], ['yolo26s', 'vitpose']),
 }
-METHODS = ['mapik2', 'mapik2-offline', 'mapik', 'mapik+mono', 'qpik', 'mean', 'rpt', 'mvpose', 'pose2sim', 'openptrack']
+METHODS = ['mapik2', 'mapik2-offline', 'mapik', 'mapik+mono', 'qpik', 'mean', 'rpt', 'mvpose', 'pose2sim', 'openptrack', 'kwon', 'cotton', 'voxelpose']
 
 
 def load(job):

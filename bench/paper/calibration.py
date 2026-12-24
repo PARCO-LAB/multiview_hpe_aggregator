@@ -2,7 +2,9 @@
 
     .venv/bin/python bench/paper/calibration.py cross                     # dev scenes, each one with the fit of the others
     .venv/bin/python bench/paper/calibration.py fit                       # on the dev scenes only -> calibration.json
-    .venv/bin/python bench/paper/calibration.py test <group> ...          # new, h36m, panoptic, hidden, dev
+    .venv/bin/python bench/paper/calibration.py test <group> ...          # see GROUPS
+
+--method cotton or kwon: methods that give a covariance too. They have no fit, only their own covariance is measured (raw).
 
 The error of a joint also has a part that no covariance of the pose tells (network and ground truth do not call the same
 point "shoulder"). Hence C = scale[v] S + common^2 I, with S the covariance of the method and v the cameras that the method used
@@ -46,8 +48,8 @@ GROUPS = {              # scenes, networks, kinds, cameras
     'h36m_more': (['h36m_s1', 'h36m_s5', 'h36m_s7'], ['yolo26x', 'vitpose'], ['2d'], ['all', A + '+' + B]),
     'panoptic': (PAN, ['vitpose'], ['2d', '3d'], [F, 'k6+k10']),
     'hidden': (PAN, ['vitpose-occ'], ['2d', '3d'], [F, 'k6+k10']),
+    'single': (PAN[:2] + ['h36m_s6', 'h36m_s8'], ['vitpose'], ['2d'], [F + ',' + 'all', 'k6+k10,' + A + '+' + B]),    # one person
 }
-MODELS = ['raw', 'single', 'calibrated', 'constant', 'views']
 CLASSES = ['person not detected', 'none', 'one', 'two', 'three or more']
 CACHE = os.path.expanduser('~/.cache/paper/pairs')
 OUT = os.path.join(C.HERE, 'calibration.json')
@@ -98,7 +100,8 @@ def pairs(job):
 
 def load(group, method, kind, cameras=None, scenes=None, processes=4):
     every, nets, _, sets = GROUPS[group]
-    jobs = [(s, method, n, kind, c) for s in scenes or every for n in nets for c in ([cameras] if cameras else sets)]
+    jobs = [(s, method, n, kind, c) for s in scenes or every for n in nets for x in ([cameras] if cameras else sets) for c in x.split(',')
+            if ',' not in x or ('k' in c) == s.startswith('panoptic')]
     with Pool(processes) as p:
         return [x for x in p.map(pairs, jobs) if x]
 
@@ -164,10 +167,10 @@ def report(title, par, data):
     rank = stats.spearmanr(np.sqrt(np.trace(S, axis1=1, axis2=2)), size)[0]
     print('\n%s: %d joints, mean error %.1f cm, rank correlation of the predicted and actual error %.2f' % (title, len(e), 100 * size.mean(), rank))
     print('| | inside 50% | 90% | 95% | nll | exceeded (1%) | margin (cm) | equal (cm) |\n|---|---|---|---|---|---|---|---|')
-    for m in MODELS:
+    for m in ['raw'] + list(par):
         r = measure(m, par, e, S, n, np.random.default_rng(1))
         print('| %s | %.0f | %.0f | %.0f | %.2f | %.1f | %.1f | %.1f |' % (m, r['c50'], r['c90'], r['c95'], r['nll'], r['exceeded'], r['margin'], r['equal']))
-    for m in ('raw', 'calibrated', 'views'):
+    for m in ('raw', 'calibrated', 'views') if par else ('raw',):
         z = [(c, true == i - 1) for i, c in enumerate(CLASSES)]
         print('  90% region, ' + m + ', by cameras that really see the joint: ' + ', '.join('%s %.0f%% (%d)' % (
             c, measure(m, par, e[k], S[k], n[k], np.random.default_rng(1))['c90'], k.sum()) for c, k in z if k.sum() > 200))
@@ -197,7 +200,7 @@ def main():
             for c in GROUPS[g][3]:
                 data = load(g, a.method, k, c)
                 if data:
-                    report('**%s, %s, %s**' % (g, k.upper(), c), par[a.method][k], data)
+                    report('**%s, %s, %s, %s**' % (a.method, g, k.upper(), c), par.get(a.method, {}).get(k, {}), data)
 
 
 if __name__ == '__main__':

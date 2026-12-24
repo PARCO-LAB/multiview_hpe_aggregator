@@ -29,7 +29,7 @@ import common as C  # noqa: E402
 from prefetch import CACHE  # noqa: E402
 
 cv2.setNumThreads(1)
-BATCH = 16
+BATCH = int(os.environ.get('BATCH', 16))       # images at a time: fewer if the GPU is shared
 SMPLX = {'nose': 'nose', 'left_eye': 'left_eye', 'right_eye': 'right_eye', 'left_ear': 'left_ear', 'right_ear': 'right_ear'}
 
 
