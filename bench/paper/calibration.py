@@ -4,7 +4,9 @@
     .venv/bin/python bench/paper/calibration.py fit                       # on the dev scenes only -> calibration.json
     .venv/bin/python bench/paper/calibration.py test <group> ...          # see GROUPS
 
---method cotton or kwon: methods that give a covariance too. They have no fit, only their own covariance is measured (raw).
+--method cotton or kwon: methods that give a covariance too. Without a fit only their own covariance is measured (raw).
+--on <group>: fit on that group instead, and test with that fit. With h36m_two every method is calibrated on the same people
+(S9 and S11), for a comparison on equal terms on the others.
 
 The error of a joint also has a part that no covariance of the pose tells (network and ground truth do not call the same
 point "shoulder"). Hence C = scale[v] S + common^2 I, with S the covariance of the method and v the cameras that the method used
@@ -49,6 +51,7 @@ GROUPS = {              # scenes, networks, kinds, cameras
     'panoptic': (PAN, ['vitpose'], ['2d', '3d'], [F, 'k6+k10']),
     'hidden': (PAN, ['vitpose-occ'], ['2d', '3d'], [F, 'k6+k10']),
     'h36m_five': (['h36m_s%d' % i for i in (1, 5, 6, 7, 8)], ['vitpose'], ['2d'], ['all', A + '+' + B]),
+    'h36m_two': (['h36m_s9', 'h36m_s11'], ['vitpose'], ['2d'], ['all', A + '+' + B]),
     'single': (PAN[:2] + ['h36m_s6', 'h36m_s8'], ['vitpose'], ['2d'], [F + ',' + 'all', 'k6+k10,' + A + '+' + B]),    # one person
 }
 CLASSES = ['person not detected', 'none', 'one', 'two', 'three or more']
@@ -183,7 +186,9 @@ def main():
     ap.add_argument('command', choices=['cross', 'fit', 'test'])
     ap.add_argument('groups', nargs='*')
     ap.add_argument('--method', default='mapik2')
+    ap.add_argument('--on', default='dev', choices=list(GROUPS))
     a = ap.parse_args()
+    key = a.method + ('' if a.on == 'dev' else '@' + a.on)
     par = json.load(open(OUT)) if os.path.exists(OUT) else {}
     if a.command == 'cross':
         for k in ('2d', '3d'):
@@ -193,15 +198,15 @@ def main():
                 report('**%s, %s**' % (s, k.upper()), fit([x for q in data if q != s for x in data[q]]), data[s])
         return
     if a.command == 'fit':
-        par[a.method] = {k: fit(load('dev', a.method, k)) for k in ('2d', '3d')}
+        par[key] = {k: fit(load(a.on, a.method, k)) for k in GROUPS[a.on][2]}
         json.dump(par, open(OUT, 'w'), indent=1)
-        print(json.dumps(par[a.method], indent=1))
-    for g in a.groups or ['dev']:
+        print(json.dumps(par[key], indent=1))
+    for g in a.groups or [a.on]:
         for k in GROUPS[g][2]:
             for c in GROUPS[g][3]:
                 data = load(g, a.method, k, c)
                 if data:
-                    report('**%s, %s, %s, %s**' % (a.method, g, k.upper(), c), par.get(a.method, {}).get(k, {}), data)
+                    report('**%s, %s, %s, %s**' % (a.method, g, k.upper(), c), par.get(key, {}).get(k, {}), data)
 
 
 if __name__ == '__main__':
