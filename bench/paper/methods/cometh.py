@@ -69,8 +69,12 @@ class Subscriber:
         return self.now
 
 
+def subscriber_time(scene, tick):
+    return int(round(scene.t[tick])) + 1000                 # ms; 0 means "never" to the aggregator
+
+
 def messages(scene, snapshot, tick, kind):
-    out, t = {}, int(round(scene.t[tick])) + 1000           # 0 means "never" to the aggregator
+    out, t = {}, subscriber_time(scene, tick)
     for i, (c, people) in enumerate(snapshot.items()):
         m = {'timestamp': t, 'frame_id': tick}
         rows = []
@@ -202,7 +206,8 @@ def run(scene, ag, net, kind, cameras, max_ticks, offline=False):
     cams = scene.camera_subset(cameras)
     subscriber, snapshots = Subscriber(scene, cams), scene.snapshots(net, kind, cameras)
     ag.subscriber, ag.dynamic_skeletons, ag.last_step, ag.name = subscriber, [], None, -1
-    frames, later, seconds, errors = [], [], 0., 0
+    frames, later, covariances, seconds, errors = [], [], [], 0., 0
+    order = [ag.mapping.index(PARTS.index(j)) for j in C.JOINTS]
     ag.models = [] if offline else None
     for tick in range(min(len(scene), max_ticks or len(scene))):
         if tick and scene.segment[tick] != scene.segment[tick - 1]:
@@ -222,9 +227,14 @@ def run(scene, ag, net, kind, cameras, max_ticks, offline=False):
         seconds += time.perf_counter() - start
         frames.append([(p['body_id'], np.array(p['keypoints'])[TO_12]) for p in (r or {}).get('con', [])])
         later.append(list(frames[-1]))
+        models = {s.name: s for s in ag.dynamic_skeletons}
+        for i, _ in frames[-1]:                             # and for how long nobody has seen the person (s), cameras of each joint
+            c, n = getattr(models[i], 'keypoint_covariance', None), getattr(models[i], 'keypoint_views', None)
+            age = (subscriber_time(scene, tick) - models[i].timestamp) / 1000
+            covariances.append((np.full((12, 3, 3), np.nan) if c is None else c[order], age, np.zeros(12) if n is None or age > 0 else n[order]))
     if offline:
         smooth(ag, later, ag.prior)
-    return frames, later, seconds, errors
+    return frames, later, covariances, seconds, errors
 
 
 def main():
@@ -240,6 +250,7 @@ def main():
     ap.add_argument('--set', default='', help='parameters of COMETH (MAP_*) or GlobalOption (COMETH_*), only for experiments')
     ap.add_argument('--label')
     ap.add_argument('--prior', default=PRIOR)
+    ap.add_argument('--covariance', action='store_true', help='write also the covariance of each joint (.cov.npz, same rows as the result)')
     ap.add_argument('--offline', action='store_true', help='write also the offline version (label + -offline)')
     a = ap.parse_args()
     off = [x for x in a.off.split(',') if x]
@@ -257,10 +268,15 @@ def main():
         for net, cameras in [(n, c) for n in a.net.split(',') for c in a.cameras.split(',')]:
             if not os.path.exists(os.path.join(scene.root, '%s_%s.npz' % (net, a.kind))):
                 continue
-            if a.missing and os.path.exists(C.result_path(name, label + '-offline' * a.offline, net, a.kind, cameras)):
+            path = C.result_path(name, label + '-offline' * a.offline, net, a.kind, cameras)
+            if a.missing and os.path.exists(path[:-4] + '.cov.npz' if a.covariance else path):
                 continue
-            frames, later, seconds, errors = run(scene, ag, net, a.kind, cameras, a.max_ticks, a.offline)
+            frames, later, covariances, seconds, errors = run(scene, ag, net, a.kind, cameras, a.max_ticks, a.offline)
             C.save_result(name, label, net, a.kind, cameras, frames, seconds)
+            if a.covariance:
+                np.savez_compressed(C.result_path(name, label, net, a.kind, cameras)[:-4] + '.cov.npz', age=np.array([x[1] for x in covariances], np.float32),
+                                    views=np.array([x[2] for x in covariances], np.int8).reshape(-1, 12),
+                                    cov=np.array([x[0] for x in covariances], np.float32).reshape(-1, 12, 3, 3))
             if a.offline:
                 C.save_result(name, label + '-offline', net, a.kind, cameras, later, seconds)
             print('%s %s %s %s %s: %d ticks, %.1f ms/tick, %d errors' % (name, label, net, a.kind, cameras, len(frames),
