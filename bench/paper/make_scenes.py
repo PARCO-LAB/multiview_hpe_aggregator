@@ -1,9 +1,10 @@
 """Scenes of the comparison: cameras, ticks and ground truth (no detections: detect.py makes them from frames.json).
 
-    ~/collaborice_ws/.venv/bin/python bench/paper/make_scenes.py panoptic|shelf|dev
+    ~/collaborice_ws/.venv/bin/python bench/paper/make_scenes.py panoptic|panoptic2|shelf|dev
 
 - panoptic (test): office1 and office2 (one person); haggling and ultimatum1 on minutes that were never used to choose any
   parameter of COMETH, seen by all the 10 Kinects (5 of them never used either); office2 also by the 31 HD cameras.
+- panoptic2 (test of the second version): tools1, one or two people, never used before.
 - shelf: the frames of bench/shelf (290-600, the usual test range, and 2350-3199).
 - dev: the scenes on which the parameters of mapIK were chosen, from the recordings already made (yolo26s, vitpose).
 
@@ -28,6 +29,9 @@ PARTS = ['nose', 'left_ear', 'right_ear', 'left_shoulder', 'right_shoulder', 'le
 TO12 = [PARTS.index(j) for j in C.JOINTS]
 TEST = {'panoptic_office1': ('170915_office1', 3452, 5252), 'panoptic_office2': ('170407_office2', 2050, 3850),
         'panoptic_haggling': ('170407_haggling_a1', 8000, 9800), 'panoptic_ultimatum': ('160422_ultimatum1', 12000, 13800)}
+# Opened after the second version of mapIK was chosen on the dev scenes: it had to have a test of its own. The images and the
+# videos of its Kinects 7-10 are damaged or missing on the NAS
+TEST2 = {'panoptic_tools': ('161029_tools1', 3500, 5300)}
 DEV = {'dev_haggling': 'panoptic', 'dev_ultimatum': 'panoptic_160422_ultimatum1', 'dev_sports': 'panoptic_161029_sports1',
        'dev_build': 'panoptic_161029_build1'}
 
@@ -59,7 +63,7 @@ def nearest(times, ticks, limit):
     return np.where(np.abs(times[i] - ticks) <= limit, i, -1)
 
 
-def panoptic(name, sequence, a, b, hd=False):
+def panoptic(name, sequence, a, b, hd=False, nodes=range(1, 11)):
     from concurrent.futures import ThreadPoolExecutor
     from panoptic import PAN2BENCH, PanopticKinectSource, Sequence
     root = '%s/panoptic-toolbox/%s' % (NAS, sequence)
@@ -87,11 +91,11 @@ def panoptic(name, sequence, a, b, hd=False):
                     frame=[[h] * len(cal) for h in every], dist=[c['distCoef'] for c in cal])
     else:
         ticks = np.arange(times[0], times[-1], 1000 / 15)
-        src = [PanopticKinectSource(root, n, (a - 5, b + 5)) for n in range(1, 11)]
+        src = [PanopticKinectSource(root, n, (a - 5, b + 5)) for n in nodes]
         frame = np.stack([nearest(np.array([t for _, t in s.frames]), ticks, 25) for s in src], 1)
         frame = np.where(frame >= 0, np.stack([np.array([i for i, _ in s.frames])[frame[:, k]] for k, s in enumerate(src)], 1), -1)
         C.write_scene(name, 'panoptic', ['k%d' % s.node for s in src], [s.K for s in src], [seq.extrinsics(s.node) for s in src],
-                      [(1920, 1080)] * 10, ticks, np.zeros(len(ticks), int), [sequence], at_ticks(times, people, ticks))
+                      [(1920, 1080)] * len(src), ticks, np.zeros(len(ticks), int), [sequence], at_ticks(times, people, ticks))
         frames_json(name, kind='kinect', source=[[root, s.node] for s in src], frame=frame.tolist(),
                     dist=[np.ravel(s.s['distCoeffs_color'])[:5].tolist() for s in src])
     print(name, len(ticks), 'ticks, people per tick', np.isfinite(at_ticks(times, people, ticks)[..., 0]).any(-1).sum(1).mean(), flush=True)
@@ -141,6 +145,9 @@ if __name__ == '__main__':
         for n, v in TEST.items():
             panoptic(n, *v)
         panoptic('panoptic_office2_hd', *TEST['panoptic_office2'], hd=True)
+    if what == 'panoptic2':
+        for n, v in TEST2.items():
+            panoptic(n, *v, nodes=range(1, 7))
     if what == 'shelf':
         from_bench('shelf', 'shelf', 'shelf', None, {'new': 'multihmr'})
         d = [sorted(f for f in os.listdir('%s/Shelf/Camera%d' % (NAS, c)) if f.endswith('.png') and not f.startswith('.')) for c in range(5)]

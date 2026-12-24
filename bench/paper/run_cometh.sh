@@ -1,6 +1,6 @@
 #!/bin/bash
 # COMETH on a scene: bench/paper/run_cometh.sh <processes> <"net net ..."> <cameras,cameras> <scene> ...
-# METHODS="mapik qpik mean", KINDS="2d 3d" and EXTRA="--off network" can be set. Results that exist are not computed again.
+# METHODS="mapik qpik mean", KINDS="2d 3d" and EXTRA="--offline" can be set. Results that exist are not computed again.
 cd "$(dirname "$0")/../.." || exit 1
 P=$1; NETS=$2; CAMS=$3; shift 3
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1

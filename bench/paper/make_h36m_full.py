@@ -26,6 +26,7 @@ import glob
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -42,7 +43,7 @@ import common as C  # noqa: E402
 RAW = os.path.expanduser('~/nas/dataset/HUMAN3.6M')
 LOCAL = '/mnt/esterno/paper/h36m'
 CAMS = ['54138969', '55011271', '58860488', '60457274']
-SUBJECTS = ['S9', 'S11']
+SUBJECTS = ['S9', 'S11']        # the default; the second test uses S6 and S8
 STEP, MOCAP_HZ, GAP_MS = 4, 50, 2000                 # 12.5 Hz ticks, 2 s between takes
 TOL = 2                                              # frames: the D3, mono and D2 streams of a take
 TOL_FRAMES = 10                                      # frames: video vs mocap. The videos of cameras 55011271 and 58860488 are
@@ -302,6 +303,24 @@ def build(subject, decode_cache):
     return name
 
 
+def first_takes(name):
+    """Keeps the first take of each action only (15 of 30), in a scene already built."""
+    root = os.path.join(C.DATA, name)
+    s, f = (json.load(open(os.path.join(root, x))) for x in ('scene.json', 'frames.json'))
+    gt, names = np.load(os.path.join(root, 'gt.npz'))['pose'], s['segment_names']
+    action = [re.sub(r'_\d+$', '', n) for n in names]
+    keep = [i for i in range(len(names)) if i == action.index(action[i])]
+    ticks = np.flatnonzero(np.isin(s['segment'], keep))
+    segment = np.searchsorted(keep, np.array(s['segment'])[ticks])
+    s.update(t=[s['t'][i] for i in ticks], segment=segment.tolist(), segment_names=[names[i] for i in keep])
+    f.update(source=[f['source'][i] for i in keep], frame=[f['frame'][i] for i in ticks],
+             segment_start=[int(np.argmax(segment == i)) for i in range(len(keep))])
+    json.dump(s, open(os.path.join(root, 'scene.json'), 'w'))
+    json.dump(f, open(os.path.join(root, 'frames.json'), 'w'))
+    np.savez_compressed(os.path.join(root, 'gt.npz'), pose=gt[ticks])
+    print(name, len(ticks), 'ticks:', ' '.join(s['segment_names']), flush=True)
+
+
 # ----------------- Check -----------------
 def check(names, out, n=6, seed=0):
     """n random ticks of different segments, the ground truth projected on the videos, in one JPEG (for a person to look at)."""
@@ -362,11 +381,15 @@ if __name__ == '__main__':
     ap.add_argument('subjects', nargs='*', help='S9, S11 (default: both)')
     ap.add_argument('--check', nargs='?', const=os.path.join(C.DATA, 'h36m_check.jpg'), default=None,
                     help='only the check image, of the scenes already built')
+    ap.add_argument('--first-takes', action='store_true', help='of the scenes already built, keep the first take of each action')
     a = ap.parse_args()
     a.subjects = a.subjects or SUBJECTS
-    assert set(a.subjects) <= set(SUBJECTS), a.subjects
+    assert set(a.subjects) <= {'S1', 'S5', 'S6', 'S7', 'S8', 'S9', 'S11'}, a.subjects
     if a.check:
         check([scene_name(s) for s in a.subjects], a.check)
+    elif a.first_takes:
+        for s in a.subjects:
+            first_takes(scene_name(s))
     else:
         cache_path = os.path.join(C.DATA, 'h36m_decode.json')
         os.makedirs(C.DATA, exist_ok=True)

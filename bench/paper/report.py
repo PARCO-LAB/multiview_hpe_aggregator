@@ -30,9 +30,12 @@ DATASETS = {            # scenes, sets of cameras, networks
         'h00+h03+h04+h06+h08+h09+h14+h15+h19+h23+h24+h25+h26+h27+h28+h30',
         'all',
     ], ['yolo26x', 'vitpose']),
+    # Opened after mapik2 was chosen
+    'h36m_new': (['h36m_s6', 'h36m_s8'], ['all', 'c54138969+c55011271+c58860488', 'c54138969+c55011271'], ['yolo26x', 'vitpose']),
+    'tools': (['panoptic_tools'], ['all', 'k1+k3+k5', 'k1+k5'], ['yolo26x', 'vitpose']),
     'dev': (['dev_haggling', 'dev_ultimatum', 'dev_sports', 'dev_build'], ['all', THREE, TWO], ['yolo26s', 'vitpose']),
 }
-METHODS = ['mapik', 'mapik+mono', 'qpik', 'mean', 'rpt', 'mvpose', 'pose2sim', 'openptrack']
+METHODS = ['mapik2', 'mapik2-offline', 'mapik', 'mapik+mono', 'qpik', 'mean', 'rpt', 'mvpose', 'pose2sim', 'openptrack']
 
 
 def load(job):
@@ -47,7 +50,7 @@ def main():
     ap.add_argument('--only')
     ap.add_argument('--metrics', default='mpjpe,pck100')
     ap.add_argument('--methods', default=','.join(METHODS))
-    ap.add_argument('--ablation', action='store_true', help='every variant of mapik that has results, instead of the methods')
+    ap.add_argument('--ablation', action='store_true', help='every variant of mapik2 that has results, instead of the methods')
     ap.add_argument('--processes', type=int, default=4)
     a = ap.parse_args()
     metrics = a.metrics.split(',')
@@ -55,7 +58,7 @@ def main():
         scenes, sets, nets = DATASETS[name]
         methods = a.methods.split(',')
         if a.ablation:
-            methods = sorted({f.split('__')[0] for f in os.listdir(os.path.join(C.RESULTS, scenes[0])) if f.startswith('mapik')})
+            methods = sorted({f.split('__')[0] for f in os.listdir(os.path.join(C.RESULTS, scenes[0])) if f.startswith('mapik2')})
         jobs = [(s, m, n, k, c) for s in scenes for m in methods for n in nets for k in ('2d', '3d') for c in sets]
         with Pool(a.processes) as p:
             R = dict(p.imap_unordered(load, [j for j in jobs if os.path.exists(C.result_path(*j))], chunksize=4))

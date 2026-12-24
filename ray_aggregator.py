@@ -247,11 +247,10 @@ class RayAggregator(DynamicAggregator):
             self.s12.load_from_numpy(points, s.kps)
             s.load_from_BODY12(self.s12)
             s.estimate_scale()
-        options = dict(dt=dt, up=self.up, **self.floor, **self.map_options)
         if s.pose is None:
-            s.mapIK([s.first_points], [None], self.prior, **options)
+            s.mapIK([s.first_points], [None], self.prior, dt=dt)
         else:
-            s.mapIK([m[self.mapping] for m in s.measurements], [self.center(c) for c in s.measurement_cameras], self.prior, rays=True,
-                    confidences=[self.confidences[id(m)] for m in s.measurements], **options)
+            s.mapIK([m[self.mapping] for m in s.measurements], [self.center(c) for c in s.measurement_cameras], self.prior, dt=dt, rays=True,
+                    confidences=[self.confidences[id(m)] for m in s.measurements])
         s.pose = s.to_numpy().reshape(-1, 3)
         s.spread = s.keypoint_covariance.mean(axis=0) / GlobalOption.COMETH_RAY_TOLERANCE**2

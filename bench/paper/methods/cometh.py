@@ -10,21 +10,23 @@
 - mapik: ours. 3D: cameras weighted by their uncertainty. 2D: the rays themselves.
 
 --off removes parts of mapik, for the ablation:
-  prior     no preferred pose: every angle is free within the limits of qpIK (sd 60 deg, no correlation, no lean, no AMASS range)
+  prior     no preferred pose: every angle is free within the limits of qpIK (sd 60 deg, no correlation, no AMASS range)
   corr      prior with the variances only, no covariance between joints
-  lean      no prior on the inclination of the pelvis
-  network   no network that guesses the keypoints nobody sees from those seen and from where the others were
-  memory    every tick starts from the prior: nothing kept but the scale of the bones and the offsets (so no network either)
-  speed     the previous pose is forgotten at the same rate whatever the speed of the joint
+  memory    every tick starts from the prior: nothing kept but the scale of the bones and the offsets
   offsets   the keypoints of the network are those of the model
   robust    no discount for the targets far from the pose
   conf      (2D) the confidence that the pose network gives to each keypoint is ignored
-  cov       same weight for every camera in every direction (3D) or at every distance (2D)
+  cov       (3D) same weight for every camera in every direction
   limits    no joint limits
-  floor     no floor
   depth     (3D) the depth is ignored: only the direction of each point is used, as with colour cameras
 
-Floor, thresholds and every other parameter: the defaults of the repository, chosen on the dev scenes only.
+Thresholds and every other parameter: the defaults of the repository, chosen on the dev scenes only.
+
+--offline: once the scene is over, each pose is corrected with those that came later (COMETH/smoother.py).
+
+This is the second version of mapik (label mapik2). The first one (label mapik: also a floor, a prior on the inclination of
+the pelvis, a forgetting that depends on the speed, a lateral error that grows with the distance, a network that guesses the
+keypoints nobody sees, learned joint limits) is in the commits 2de6964 of this repository and 204c6e9 of COMETH.
 """
 import argparse
 import contextlib
@@ -48,11 +50,11 @@ import common as C  # noqa: E402
 from util import GlobalOption as GO  # noqa: E402
 
 PRIOR = os.path.expanduser('~/.cache/cometh/pose_prior.npz')
-NETWORK = os.path.expanduser('~/.cache/cometh/keypoint_net_all.npz')
+VERSION = {'mapik': 'mapik2'}       # label of the results
 PARTS = ['nose', 'left_ear', 'right_ear', 'left_shoulder', 'right_shoulder', 'left_elbow', 'right_elbow', 'left_wrist',
          'right_wrist', 'left_hip', 'right_hip', 'left_knee', 'right_knee', 'left_ankle', 'right_ankle']   # of the 18 of Joints
 FROM_COCO, TO_12 = [C.COCO.index(p) for p in PARTS], [PARTS.index(j) for j in C.JOINTS]
-OFF = ['prior', 'corr', 'lean', 'network', 'memory', 'speed', 'offsets', 'robust', 'conf', 'cov', 'limits', 'floor', 'depth']
+OFF = ['prior', 'corr', 'memory', 'offsets', 'robust', 'conf', 'cov', 'limits', 'depth']
 
 
 class Subscriber:
@@ -89,21 +91,19 @@ def engine(kind, method, off, prior):
     import ray_aggregator as RA
     from COMETH.COMETH import parameters as P
     GO.COMETH_PRIOR = prior if method == 'mapik' or kind == '2d' else ''
-    if 'floor' in off:
-        GO.COMETH_FLOOR_MARGIN = np.inf
     if 'offsets' in off:
         P.MAP_OFFSET_SD, P.MAP_OFFSET_DRIFT, P.MAP_OFFSET_MAX = 1e-5, 1e-6, 1e-4
     if 'robust' in off:
         P.MAP_ROBUSTNESS = 1e6
     if 'conf' in off:
         P.MAP_CONFIDENCE_POWER = 0.
-    if 'speed' in off:
-        P.MAP_FORGETTING = (P.MAP_FORGETTING[0], 0.)
     if 'cov' in off:
-        P.MAP_LATERAL_SD, P.MAP_DEPTH_SD = 0., (0., 0.)
+        P.MAP_DEPTH_SD = (0., 0.)
     base = RA.RayAggregator if kind == '2d' else PA.DynamicAggregator
 
     class Engine(base):
+        models = None           # those made since the start of the segment, only offline
+
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
             p = self.prior
@@ -114,20 +114,24 @@ def engine(kind, method, off, prior):
                 p.cov = np.diag(np.where(np.arange(len(p.mean)) < 6, 0, np.radians(60)**2))
             if 'corr' in off:
                 p.cov = np.diag(np.diag(p.cov))
-            if 'prior' in off or 'lean' in off or 'corr' in off:
-                p.lean_gain = np.zeros_like(p.lean_gain)
-            if 'prior' in off or 'lean' in off:
-                p.lean_cov = np.eye(2) * 1e6
             p.sd = np.sqrt(np.diag(p.cov))
 
         def _new_dynamic_skeleton(self, name):
             s = super()._new_dynamic_skeleton(name)
+            if self.models is not None:
+                s.steps, s.poses = [], []
+                self.models.append(s)
             if 'limits' in off:
                 s.q_l, s.q_u = np.full_like(s.q_l, -np.pi), np.full_like(s.q_u, np.pi)
                 s.q_l[3:6], s.q_u[3:6] = -np.inf, np.inf
             return s
 
         def fit_model(self, s, dt=100):
+            self.fit_now(s, dt)
+            if s.steps:                                     # not every tick has a step: all its points may be outliers
+                s.poses.append((self.tick, s.pose.copy(), len(s.steps) - 1))
+
+        def fit_now(self, s, dt):
             if 'memory' in off and s.pose is not None and s.covariance is not None:
                 n = len(s.q_l)                              # as if the last pose was seen long ago; the offsets stay
                 s.covariance[:n, :] = 0
@@ -169,20 +173,45 @@ def engine(kind, method, off, prior):
             s.estimate_scale()
             o = np.array([self.subscriber.camera_positions[c] for c in s.measurement_cameras])
             d = x - o[:, None]
-            s.mapIK(list(d / np.linalg.norm(d, axis=-1, keepdims=True)), list(o), self.prior, dt=dt, rays=True,
-                    up=GO.ARROW_UP * np.eye(3)[GO.HEIGHT_AXIS], **self.floor, **self.map_options)
+            s.mapIK(list(d / np.linalg.norm(d, axis=-1, keepdims=True)), list(o), self.prior, dt=dt, rays=True)
             s.pose = s.to_numpy().reshape(-1, 3)
     return Engine
 
 
-def run(scene, ag, net, kind, cameras, max_ticks):
+def smooth(ag, frames, prior):
+    """Offline: replaces the poses in frames (one list per tick) with those corrected with the targets that came later."""
+    from COMETH.COMETH.smoother import keypoints, smooth as rts
+    better = {}
+    for s in ag.models:
+        if s.steps:
+            lower, upper = np.minimum(s.q_l, prior.lower), np.maximum(s.q_u, prior.upper)
+            lower[:6], upper[:6] = -np.inf, np.inf
+            states = rts(s.steps, lower, upper)
+            for tick, pose, i in s.poses:
+                better.setdefault(tick, []).append((pose, keypoints(s, states[i])))
+    order, n = [ag.mapping.index(PARTS.index(j)) for j in C.JOINTS], 0
+    for tick, new in better.items():
+        for i, (who, x) in enumerate(frames[tick]):
+            for pose, y in new:
+                if np.nanmax(np.abs(pose[order] - x)) < 1e-3:
+                    frames[tick][i], n = (who, y[order]), n + 1
+                    break
+    ag.models = []
+    return n
+
+
+def run(scene, ag, net, kind, cameras, max_ticks, offline=False):
     cams = scene.camera_subset(cameras)
     subscriber, snapshots = Subscriber(scene, cams), scene.snapshots(net, kind, cameras)
     ag.subscriber, ag.dynamic_skeletons, ag.last_step, ag.name = subscriber, [], None, -1
     frames, seconds, errors = [], 0., 0
+    ag.models = [] if offline else None
     for tick in range(min(len(scene), max_ticks or len(scene))):
         if tick and scene.segment[tick] != scene.segment[tick - 1]:
             ag.dynamic_skeletons, ag.last_step = [], None
+            if offline:
+                smooth(ag, frames, ag.prior)
+        ag.tick = tick
         subscriber.now = messages(scene, snapshots[tick], tick, kind)
         start = time.perf_counter()
         try:
@@ -194,6 +223,8 @@ def run(scene, ag, net, kind, cameras, max_ticks):
                 traceback.print_exc()
         seconds += time.perf_counter() - start
         frames.append([(p['body_id'], np.array(p['keypoints'])[TO_12]) for p in (r or {}).get('con', [])])
+    if offline:
+        smooth(ag, frames, ag.prior)
     return frames, seconds, errors
 
 
@@ -210,8 +241,7 @@ def main():
     ap.add_argument('--set', default='', help='parameters of COMETH (MAP_*) or GlobalOption (COMETH_*), only for experiments')
     ap.add_argument('--label')
     ap.add_argument('--prior', default=PRIOR)
-    ap.add_argument('--network', default=NETWORK, help='network that guesses the keypoints nobody sees')
-    ap.add_argument('--limits', default='', help='joint limits learned from motion capture')
+    ap.add_argument('--offline', action='store_true', help='once the scene is over, correct each pose with those that came later')
     a = ap.parse_args()
     off = [x for x in a.off.split(',') if x]
     assert set(off) <= set(OFF), off
@@ -220,9 +250,7 @@ def main():
         where = P if hasattr(P, k) else GO
         assert hasattr(where, k), k
         setattr(where, k, tuple(map(float, v.split('+'))) if '+' in v else float(v))
-    GO.COMETH_LIMITS = a.limits
-    GO.COMETH_NETWORK = a.network if a.method == 'mapik' and not {'network', 'memory'} & set(off) else ''
-    label = a.label or a.method + ''.join('-' + x for x in off)
+    label = a.label or VERSION.get(a.method, a.method) + ('-offline' if a.offline else '') + ''.join('-' + x for x in off)
     # One for all the scenes: Nimble gives other names to the dofs of the models loaded after the first ones are gone
     ag = engine(a.kind, a.method, off, a.prior)(None, 67., 67., False, None, False, logging.CRITICAL, False)
     for name in a.scenes:
@@ -232,7 +260,7 @@ def main():
                 continue
             if a.missing and os.path.exists(C.result_path(name, label, net, a.kind, cameras)):
                 continue
-            frames, seconds, errors = run(scene, ag, net, a.kind, cameras, a.max_ticks)
+            frames, seconds, errors = run(scene, ag, net, a.kind, cameras, a.max_ticks, a.offline)
             C.save_result(name, label, net, a.kind, cameras, frames, seconds)
             print('%s %s %s %s %s: %d ticks, %.1f ms/tick, %d errors' % (name, label, net, a.kind, cameras, len(frames),
                                                                          1000 * seconds / max(len(frames), 1), errors), flush=True)
