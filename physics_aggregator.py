@@ -26,6 +26,7 @@ log = Log(__name__, enable_console=True, enable_file=False)
 class DynamicAggregator(Aggregator):
 
     RHIP, LHIP, RANKLE, LANKLE = 2, 5, 10, 11 # indices in self.mapping, and so in the pose of the models
+    confirm_cameras = 2 # cameras that must see a new model to publish it at once
     
     def __init__(self, subscriber: BasicJsonCommunication, step=None, window=None, single_person=False, publisher: BasicJsonCommunication | None = None, debug=True, log_lvl=logging.DEBUG, enable_tracker=False):
         super().__init__(subscriber, step, window, single_person, publisher, debug, log_lvl, enable_tracker)
@@ -52,6 +53,7 @@ class DynamicAggregator(Aggregator):
         self.max_velocity = GlobalOption.MAXIMUM_VELOCITY # replaces COMETH's QDOT_*_BOUND unless None
         self.timeout = GlobalOption.COMETH_TIMEOUT
         self.delta_time = GlobalOption.COMETH_DELTA_TIME
+        self.last_step = None       # timestamp of the previous step (ms)
 
         # Floor for the IK, if this COMETH revision supports it
         self.floor = {}
@@ -203,8 +205,7 @@ class DynamicAggregator(Aggregator):
             s.measurements = []
             s.cameras = set()
             s.measurement_cameras = []
-        self.dynamic_skeletons = [s for s in self.dynamic_skeletons
-                                  if now - s.timestamp <= min(s.hits*self.delta_time, self.timeout)]
+        self.remove_lost(now)
 
         # ----------------- Skeleton-measurements assignment -----------------
         # Hungarian for each camera
@@ -342,8 +343,8 @@ class DynamicAggregator(Aggregator):
 
     def confirm(self, s : DynamicSkeleton):
         """
-        Decides whether a new model is a person, to publish it: at once if two cameras agree, after COMETH_MIN_HITS steps
-        in a row if one camera sees it. False detections and wrong depths give people floating in the air or sunk into the
+        Decides whether a new model is a person, to publish it: at once if two cameras (confirm_cameras) agree, after
+        COMETH_MIN_HITS steps in a row otherwise. False detections and wrong depths give people floating in the air or sunk into the
         floor: they are not believed. A confirmed model stays so, whatever its pose (a person may fall or lie down).
         """
         if s.confirmed or s.pose is None:
@@ -354,7 +355,17 @@ class DynamicAggregator(Aggregator):
         floating = pelvis > GlobalOption.COMETH_MAX_HEIGHT_PELVIS or ankle > GlobalOption.COMETH_MAX_HEIGHT_ANKLE
         plausible = not floating and pelvis > GlobalOption.COMETH_MIN_HEIGHT_PELVIS
         s.plausible_hits = s.plausible_hits + 1 if plausible else 0
-        s.confirmed = (len(s.cameras) >= 2 and not floating) or s.plausible_hits >= GlobalOption.COMETH_MIN_HITS
+        s.confirmed = (len(s.cameras) >= self.confirm_cameras and not floating) or s.plausible_hits >= GlobalOption.COMETH_MIN_HITS
+
+    def remove_lost(self, now):
+        """
+        Forgets the models not seen for too long: the more often they have been seen, the longer they wait. A step slower
+        than delta_time counts as one step, otherwise every new model would be lost before its second measurement.
+        """
+        step = max(self.delta_time, now - self.last_step) if self.last_step else self.delta_time
+        self.last_step = now
+        self.dynamic_skeletons = [s for s in self.dynamic_skeletons
+                                  if now - s.timestamp <= min(max(s.hits*self.delta_time, step), self.timeout)]
 
     def merge_duplicates(self):
         """

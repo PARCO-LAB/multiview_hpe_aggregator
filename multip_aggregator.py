@@ -18,6 +18,7 @@ from typing import Literal
 from core import Aggregator
 from communication import MqttCommunication, KafkaCommunication
 from physics_aggregator import DynamicAggregator
+from ray_aggregator import RayAggregator
 from util import Log, GlobalOption
 
 log = Log(__name__, enable_console=True, enable_file=False)
@@ -34,8 +35,8 @@ class ArgumentParser(Tap):
     """publisher to publish to"""
     single: bool = False
     """Just a single step of the aggregator (useful for space fusion)"""
-    aggregator: Literal["standard", "cometh"] = "cometh"
-    """kind of aggregator."""
+    aggregator: Literal["standard", "cometh", "cometh-rgb"] = "cometh"
+    """kind of aggregator (cometh-rgb: 2D poses of calibrated RGB cameras)."""
     enable_filter: bool = False
     """enable FLK filtering at the end of the pipeline"""
 
@@ -148,8 +149,8 @@ def main():
         )
 
     # Init aggregator
-    if args.aggregator.lower() == "cometh":
-        aggregator = DynamicAggregator(
+    if args.aggregator.lower() in ("cometh", "cometh-rgb"):
+        aggregator = (DynamicAggregator if args.aggregator.lower() == "cometh" else RayAggregator)(
             subscriber,
             config["GENERAL"].getfloat("step-init") if config["GENERAL"]["step-init"] else None,
             config["GENERAL"].getfloat("window") if config["GENERAL"]["window"] else None,

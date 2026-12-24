@@ -61,6 +61,7 @@ class MqttCommunication:
         self.topics: Dict[str, int] = {}
         self.topics_from_idx: Dict[int, str] = {}
         self.camera_positions = {} # by subscribed topic: from the meta message of the edge node, or known beforehand
+        self.camera_calibrations = {} # by subscribed topic: (extrinsics camera -> world, K), from the meta message
         self.meta_topics = {}
         self.prev_times = []
         self.queues = []
@@ -206,17 +207,22 @@ class MqttCommunication:
             log.w("on_message from topic not recognized: {}".format(topic))
 
     def on_meta(self, topic, payload):
-        """Position of the camera, from the extrinsics (camera -> world) that its edge node publishes at start-up."""
+        """Position and calibration of the camera, from the extrinsics (camera -> world) and the K that its edge node
+        publishes at start-up."""
         try:
             meta = json.loads(payload)
             if meta.get("frame", "world") != "world" or meta.get("extrinsics") is None:
                 return
-            position = np.array(meta["extrinsics"], dtype=float)[:3, 3]
+            extrinsics = np.array(meta["extrinsics"], dtype=float)
+            position = extrinsics[:3, 3]
+            K = np.array((meta.get("camera") or {}).get("K") or np.full((3, 3), np.nan), dtype=float)
         except (ValueError, TypeError, IndexError, AttributeError):
             log.w("Meta message of {} not valid".format(topic))
             return
         if position.shape == (3,) and np.all(np.isfinite(position)):
             self.camera_positions[topic] = position.tolist()
+            if K.shape == (3, 3) and np.all(np.isfinite(K)) and np.all(np.isfinite(extrinsics)):
+                self.camera_calibrations[topic] = (extrinsics, K)
 
     def on_publish(self, mqttc, obj, mid):
         log.d("on_publish: {}".format(mid))

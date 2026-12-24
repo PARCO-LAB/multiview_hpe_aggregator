@@ -19,6 +19,8 @@
 #        i.e. the republisher output.
 #      CONVERT=true|false 2.5D conversion in the republisher (default true), only matters with RAW3D=0.
 #      AGGREGATOR=bevibe runs the new aggregator (bevibe_aggregator.py, AGG_ARGS e.g. "--set fusion.method=median");
+#      AGGREGATOR=cometh-rgb runs COMETH on the 2D recordings (<cam>_<net>_2d of make_points2d.py, topic <topic>/2d); it
+#        needs PRIOR and the meta files.
 #      AGGREGATOR=cometh|standard (default: the revision's own default, cometh since 2024 as in production; the 2023
 #        code, REV=117e047, has no --aggregator flag and no ENABLE_PATCH_FOR_ICE: run it with RAW3D=0 and
 #        CONVERT=false to skip the 2.5D), AGG_ARGS=extra multip_aggregator args.
@@ -41,6 +43,8 @@ mkdir -p "$OUT"
 AGG_INI=$OUT/${LABEL}_aggregator.ini
 cp "$CFG/aggregator.ini" "$AGG_INI"
 TOPIC_SUFFIX=$([ "${RAW3D:-0}" = 1 ] && printf '/3d' || true)
+POINTS=3d
+if [ "${AGGREGATOR:-}" = cometh-rgb ]; then POINTS=2d; TOPIC_SUFFIX=/2d; fi
 if grep -q '^topic-suffix=' "$AGG_INI"; then
     sed -i "s|^topic-suffix=.*|topic-suffix=$TOPIC_SUFFIX|" "$AGG_INI"
 else
@@ -137,5 +141,5 @@ else
 fi
 sleep 15   # torch + nimblephysics import
 PAIRS=()
-for i in "${!CAMS[@]}"; do PAIRS+=("befine/${CAMS[$i]}/3d=$1"); shift; done
+for i in "${!CAMS[@]}"; do PAIRS+=("befine/${CAMS[$i]}/$POINTS=$1"); shift; done
 "$PY" "$B/replay.py" --port $PORT --out "$OUT/${LABEL}_agg.jsonl" "${PAIRS[@]}" "$@"

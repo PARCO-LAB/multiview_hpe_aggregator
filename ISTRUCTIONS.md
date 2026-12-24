@@ -529,6 +529,58 @@ Errore medio (cm) offline, stessi istanti e persone per tutte le versioni. "Nasc
 - **Tempo:** 63 contro 54 ms per passo con 7 persone, un thread (camere a 67 ms).
 - **Dal vivo** (`RAW3D=1 PRIOR=<npz>` con `bench/run.sh` o `bench/panoptic_all.sh`; una corsa per versione, errore mediano `qpIK` → `mapIK`): Vicon 5,2 → 4,6 cm, haggling 4,0 → 3,1, ultimatum1 5,2 → 4,5 (scambi di identità 1 → 0). Nessun errore nei log. Con le 7 persone di ultimatum1 i messaggi calano da 916 a 833 (−9%): lì il tempo di calcolo è al limite.
 
+### 6.11 COMETH: solo telecamere RGB calibrate, `cometh-rgb` (24-12-2026)
+
+COMETH branch `rays`, aggregatore branch `cometh-rgb`. L'ingresso sono i punti 2D della rete, senza profondità: ogni punto è un raggio nello spazio. `ray_aggregator.py: RayAggregator` estende `DynamicAggregator`; `--aggregator cometh` non cambia (uscite identiche su sei prove).
+
+- **Associazione:** distanza mediana dei giunti di un modello dai raggi di una persona, scontata nelle direzioni in cui il modello è incerto.
+- **Persone nuove:** i raggi rimasti si raggruppano fra camere se passano a meno di 10 cm l'uno dall'altro (mediana sui giunti), si triangolano, e il risultato deve avere misure da corpo umano. Si pubblicano subito con tre camere d'accordo, dopo `COMETH_MIN_HITS` passi con due.
+- **Posa:** `mapIK(..., rays=True)`. Ogni camera informa solo di traverso al proprio raggio; la distanza la danno le altre camere, la memoria e il prior. Il prior è obbligatorio.
+- **Soglie** (`COMETH_RAY_*`) fissate a priori, mai tarate sui banchi.
+- **Durata dei modelli:** un passo più lento di 100 ms ora conta come un passo (`remove_lost`, anche per l'ingresso 3D). Prima, con 7 persone dal vivo, ogni modello nuovo scadeva prima della seconda misura: 1733 scambi di identità.
+
+**Messaggi** su `<topic>/2d`: `{"timestamp", "frame_id", "people2d": [{"score", "keypoints": 18×[u, v, confidenza] o []}]}`, pixel già corretti per la distorsione. Il messaggio `<topic>/3d/meta` deve avere `extrinsics` e `camera.K`. Gli edge node oggi non pubblicano i punti 2D: è da aggiungere in `mqtt_maeve_cpp`.
+
+**Registrazioni 2D:** `bench/make_points2d.py <banco>` (yolo26s e vitpose per vicon, panoptic*, shelf; punti CPN del laboratorio per h36m), 2–4 minuti per camera. Stessi fotogrammi e reti di §6.6.
+
+```bash
+PRIOR=~/.cache/cometh/pose_prior.npz AGGREGATOR=cometh-rgb BENCHES="panoptic" bench/panoptic_all.sh rgb yolo26s_2d   # h36m: cpn_2d
+```
+
+Errore medio (cm) offline, stessi istanti e persone. Le colonne 3D usano la stessa rete con la profondità, tranne dove segnato.
+
+| | `qpIK` 3D | `mapIK` 3D | solo RGB |
+|---|---|---|---|
+| h36m_s9 (CPN) | 7,0 | 4,9 | **4,1** |
+| h36m_s11 (CPN) | 11,4 | 3,6 | **3,3** |
+| shelf (yolo26s, vitpose)* | 12,9 | 9,5 | **5,4** |
+| vicon yolo26s / vitpose | 6,6 / 6,0 | **5,2 / 4,8** | 5,9 / 5,4 |
+| haggling yolo26s / vitpose | 4,7 / 4,4 | **3,7 / 3,5** | 4,8 / 3,9 |
+| sports1 yolo26s / vitpose | 6,2 / 7,8 | 5,5 / 5,2 | **5,0 / 4,6** |
+| ultimatum1 yolo26s / vitpose | 7,6 / 7,9 | **5,4 / 5,0** | 5,7 / 5,4 |
+| build1 yolo26s / vitpose* | 6,3 | 4,2 | 4,5 / **3,4** |
+
+\* 3D di un'altra rete (Multi-HMR per shelf, l'edge node per build1): il confronto comprende la differenza fra le reti.
+
+- **Lettura:** con sensori di profondità buoni la profondità serve ancora un po' (Vicon, haggling, ultimatum1). Con la profondità stimata da RGB è meglio ignorarla.
+- **Persone:** recall 99,4–100%, precisione uguale o migliore del 3D, nessuno scambio di identità (shelf 0–1).
+- **Numero di camere** (recall): con due 98% su h36m e haggling, 80–92% su sports1, 68–89% su ultimatum1; con tre 93–100%.
+- **Una camera sola:** una persona nuova non nasce. `COMETH_RAY_SINGLE` la mette dove i piedi toccano il pavimento, ma sbaglia di 17–33 cm e crea persone false: spento.
+- **Tempo:** 45 ms per passo con 7 persone, un thread.
+
+Dal vivo via MQTT, una corsa per scena (yolo26s; CPN per h36m), nessun errore nei log:
+
+| | errore mediano (cm) | recall / precisione | scambi di identità | messaggi |
+|---|---|---|---|---|
+| haggling | 3,6 | 100 / 99% | 0 | 956 |
+| ultimatum1 (7 persone) | 4,8 | 100 / 100% | 0 | 937 |
+| sports1 | 4,6 | 100 / 97% | 0 | 941 |
+| build1 | 3,2 | 100 / 100% | 0 | 941 |
+| h36m_s9 / s11 | 3,5 / 3,1 | 100 / 100% | 0 | 745 |
+| shelf (verità parziale: la precisione non conta) | 4,1 | 100 / 40% | 1 | 780 |
+
+Vicon con i soli punti 2D è misurato solo offline. L'ingresso 3D con `mapIK` su ultimatum1, riprovato dopo la modifica a `remove_lost`, dà 4,5 cm, 1 scambio e 812 messaggi (prima 4,5, 0 e 833, una corsa ciascuno).
+
 ## 7. Pubblicare
 
 ### Codice
