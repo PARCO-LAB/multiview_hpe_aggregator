@@ -36,7 +36,9 @@ Parameters (the authors' own, from scripts/test_skelda_dataset.py, entry "panopt
   detections go in whole.
 
 Room (chosen from the camera calibration only, never from the ground truth, the same rule for every scene):
-- x and y: the box of the centres of ALL the cameras of the scene, each side extended by ROOM_MARGIN = 1 m.
+- x and y: the box of the centres of ALL the cameras of the scene, each side extended by ROOM_MARGIN = 1 m. Where the
+  cameras are all on one side (OpenCap) the person would stay out: the box also contains the point that they look at (the
+  closest to their optical axes) with VIEW_MARGIN = 2 m around it. Nothing changes where they are all around the person.
 - z: from the floor (z = 0, as in the authors' Panoptic room, which spans z from 0 to 2.4) minus ROOM_MARGIN, up to the
   highest camera plus ROOM_MARGIN.
 - All the cameras of the scene are used for the room, also with --cameras: the room is a property of the studio, not
@@ -67,6 +69,7 @@ MIN_MATCH_SCORE, MIN_GROUP_SIZE = 0.95, 1                    # Panoptic entry of
 MAX_MOVEMENT_SPEED = 2.0 * 1.5                               # m/s, authors' default
 TRACK_SLACK = 0.3                                            # m, authors' default
 ROOM_MARGIN = 1.0                                            # m, see the header
+VIEW_MARGIN = 2.0                                            # m, see the header
 RPT_JOINTS = ['nose', 'eye_left', 'eye_right', 'ear_left', 'ear_right', 'shoulder_left', 'shoulder_right', 'elbow_left',
               'elbow_right', 'wrist_left', 'wrist_right', 'hip_left', 'hip_right', 'knee_left', 'knee_right',
               'ankle_left', 'ankle_right', 'hip_middle', 'shoulder_middle', 'head']   # RPT's names: COCO, then 3 extras
@@ -85,9 +88,14 @@ def rpt_cameras(scene, cams):
 
 def room(scene):
     """[room_size, room_center] from the cameras of the scene only (see the header)."""
-    c = scene.centers
-    lo = np.array([c[:, 0].min() - ROOM_MARGIN, c[:, 1].min() - ROOM_MARGIN, -ROOM_MARGIN])
-    hi = np.array([c[:, 0].max() + ROOM_MARGIN, c[:, 1].max() + ROOM_MARGIN, c[:, 2].max() + ROOM_MARGIN])
+    c, axis = scene.centers, scene.E[:, :3, 2]
+    across = np.eye(3) - axis[:, :, None] * axis[:, None, :]
+    view = np.linalg.solve(across.sum(0), np.einsum('cij,cj->i', across, c))[:2]
+    low, high = c[:, :2].min(0), c[:, :2].max(0)
+    if (view < low).any() or (view > high).any() or min(view - low) < ROOM_MARGIN or min(high - view) < ROOM_MARGIN:
+        low, high = np.minimum(low, view - VIEW_MARGIN + ROOM_MARGIN), np.maximum(high, view + VIEW_MARGIN - ROOM_MARGIN)
+    lo = np.array([*(low - ROOM_MARGIN), -ROOM_MARGIN])
+    hi = np.array([*(high + ROOM_MARGIN), c[:, 2].max() + ROOM_MARGIN])
     return [(hi - lo).tolist(), ((hi + lo) / 2).tolist()]
 
 

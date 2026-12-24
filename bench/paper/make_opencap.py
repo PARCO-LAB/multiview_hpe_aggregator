@@ -17,14 +17,25 @@ the calibration pickles of the session (rotation, translation in the checkerboar
 same transform. The pickles' imageSize says 1280 x 720, but the videos are 720 x 1280 and the intrinsics (cx 366, cy 638) match
 the portrait images: the scene size is the video's (w, h).
 
-MOCAP -> CHECKERBOARD. X_board = M X_trc + T (mm). The yaml (mocapToVideoTransform.yaml) gives no closed form that is usable:
-- session 0 of subject2: M = P R_yaml with a fixed axis permutation P (it matches the estimate), but T is not a function of
-  the yaml position p that we could find (|T| 1.32 m, |p| 1.08 m: an offset of ~0.3 m is left over);
-- session 1: R_fromMocap_toVideo has determinant 0 (rows 1 and 3 equal): it is not a rotation.
-So M and T are ESTIMATED per session (calibrate): M is one of the 24 rotations with permuted and signed axes, T minimises the
-reprojection error of the 12 joints on the YOLO keypoints (soft-L1), using 2 dynamic trials with 4 frames each and 5 cameras.
-A third dynamic trial is held out and scored with the same M, T: the held-out figures are the independent check. This is a
-calibration, not a measurement: M, T, both residuals and the yaml comparison are in data/opencap_calibration/<scene>.json.
+MOCAP -> CHECKERBOARD. X_board = M X_trc + T (mm). M is the same for all sessions and subjects: a signed axis permutation
+M = [[0,0,-1],[0,-1,0],[-1,0,0]] (found by searching the 24 proper rotations). The yaml (mocapToVideoTransform.yaml) is not used
+as it stands:
+- session 0: M = P R_yaml with the fixed permutation P = [[1,0,0],[0,0,1],[0,-1,0]], which holds on 6 subjects. T is close to
+  -M p + C with C ~ (0.000, 0.118, -0.198) m (within 2-3 cm across subjects), so it is a closed form of the yaml position p;
+- session 1: R_fromMocap_toVideo has determinant 0 (rows 1 and 3 equal): it is not a rotation, and the closed form of session 0
+  does not fit it (31 / 28 px on subject2 against 23 / 21 px for the fitted T). Session 1 is therefore NOT built.
+Calibration (calibrate): T minimises the reprojection error of the 12 joints on the YOLO keypoints (soft-L1, f_scale 15 px),
+using 2 dynamic trials with 4 frames each and 5 cameras. The time offset of each trial dt (mocap time = video time + dt) is
+scanned on a grid of +-0.4 s step 1/120 s on fast-moving frames of cameras 1 and 3, with M and T fixed; a trial is "identified"
+when the best offset is not on the grid edge and the residual gain is > 5 px. A third dynamic trial is held out and scored
+with the same M, T, dt: the held-out figures are the independent check. This is a calibration, not a measurement: M, T, dt,
+both residuals and the yaml comparison are in data/opencap_calibration/<scene>.json.
+Person association: per frame, among all the people detected by YOLO, the one whose confident keypoints (conf > 0.3) are
+nearest (median px) to the projection of the mocap joints is used; the best-confidence person is not always the right one.
+Build rule: a scene is built only when the fit median is <= 15 px and the held-out median is <= 20 px (FIT_MAX_PX, HELD_MAX_PX).
+Trial ticks whose time, shifted by dt, falls outside the mocap trace are dropped (not NaN), so NaN in gt() only means a missing
+marker. Trials with an unidentified dt keep dt = 0 and a warning is written in calibration.json. This is only the first approximation:
+the five cameras are not synchronised with each other, see synchronise() (command sync, then build again).
 
 JOINTS (common.JOINTS, world metres). Shoulders: R_Shoulder / L_Shoulder (no acromion convention is published: not shifted).
 Elbows: mean of _med and _lat. Wrists: mean of _radius and _ulna. Hips: R_HJC / L_HJC. Knees and ankles: the centre between the
@@ -501,6 +512,67 @@ def trials_str(t):
     return ','.join(t)
 
 
+# ----------------------------- synchronisation of the cameras -----------------------------
+OFFSETS = np.arange(-180, 181) / 120.      # s
+
+
+def synchronise(name):
+    """
+    The phones do not start together, although the videos are called "syncdWithMocap": up to 0.3 s between two cameras, different
+    in every trial. From the YOLO26x keypoints of all the ticks (detect.py on the scene built without this), the offset of each
+    trial and camera (mocap time = video time + offset) and one rigid correction for the five cameras together, alternately.
+    Then the scene has to be built again, and its detections made again. Written in opencap_calibration/<scene>_sync.json.
+    """
+    from scipy.optimize import least_squares
+    from scipy.spatial.transform import Rotation
+    s, (subj, sess) = C.Scene(name), parse_scene(name)
+    frame = np.array(json.load(open(os.path.join(s.root, 'frames.json')))['frame'])
+    o = np.array(json.load(open(os.path.join(s.root, 'calibration.json')))['world']['origin_trc_mm'])
+    traces = [(t, to_world(P, o)) for t, P in (mocap(subj, sess, tr) for tr in s.segment_names)]
+    W, seen = np.linalg.inv(s.E), {}
+    for c in range(5):
+        d = np.load(os.path.join(s.root, 'parts', 'yolo26x_%d.npz' % c))
+        best = {int(d['tick'][i]): i for i in np.argsort(d['score'])}
+        for k in range(len(traces)):
+            ticks = [t for t in sorted(best) if s.segment[t] == k]
+            uv = d['uv'][[best[t] for t in ticks]][:, 5:]
+            seen[k, c] = frame[ticks, c] / FPS, np.where(uv[..., 2:] > 0.6, uv[..., :2], np.nan)
+
+    def error(x, k, c, offset, every=1):
+        t, uv = (a[::every] for a in seen[k, c])
+        X = sample(*traces[k], t + offset) @ Rotation.from_rotvec(x[:3]).as_matrix().T + x[3:]
+        h = (X @ W[c][:3, :3].T + W[c][:3, 3]) @ s.K[c].T
+        return h[..., :2] / h[..., 2:] - uv
+
+    def offsets(x):
+        out, px = {}, {}
+        for k, c in seen:
+            e = np.array([np.linalg.norm(error(x, k, c, d), axis=-1) for d in OFFSETS])
+            e = np.where(np.isfinite(e).mean(axis=(1, 2)) > 0.5, np.nanmean(np.minimum(e, 60), axis=(1, 2)), np.inf)
+            i = int(np.argmin(e))
+            assert 0 < i < len(OFFSETS) - 1, 'offset out of range: %s c%d %.2f s' % (s.segment_names[k], c, OFFSETS[i])
+            a, b, d = e[i - 1:i + 2]
+            out[k, c] = OFFSETS[i] + (0.5 * (a - d) / (a - 2 * b + d) / 120 if np.isfinite(a + d) else 0)
+            px[k, c] = b
+        return out, px
+    x = np.zeros(6)
+    for _ in range(4):
+        found, px = offsets(x)
+
+        def residuals_of(x):
+            r = np.concatenate([error(x, k, c, found[k, c], 5).ravel() for k, c in seen])
+            return np.where(np.isfinite(r), r, 0)
+        x = least_squares(residuals_of, x, loss='soft_l1', f_scale=6, x_scale=0.01).x
+    found, px = offsets(x)
+    json.dump(dict(rigid=x.tolist(), offsets={tr: [float(found[k, c]) for c in range(5)] for k, tr in enumerate(s.segment_names)},
+                   px={tr: [round(float(px[k, c]), 1) for c in range(5)] for k, tr in enumerate(s.segment_names)}),
+              open(os.path.join(CAL, name + '_sync.json'), 'w'), indent=1)
+    v = np.array([[found[k, c] for c in range(5)] for k in range(len(traces))])
+    print(name, 'rotation %.2f deg, shift %.1f cm' % (np.degrees(np.linalg.norm(x[:3])), 100 * np.linalg.norm(x[3:])),
+          '| offsets %.3f..%.3f s, between cameras up to %.3f s' % (v.min(), v.max(), np.ptp(v, axis=1).max()),
+          '| px %.1f, worst %.1f' % (np.mean(list(px.values())), max(px.values())), flush=True)
+
+
 # ----------------------------- scenes -----------------------------
 def world_cameras(S, M, T, o):
     """E (5 x 4 x 4, camera -> world, metres) for X_cam = R_c (M (Q^T X_w + o) + T) + t_c, mm in the world."""
@@ -532,6 +604,8 @@ def build(name):
     S = load_calibration(subj, sess)
     o = np.array([0., floor_level(subj, sess), 0.])
     E = world_cameras(S, M, T, o)
+    sync_path = os.path.join(CAL, name + '_sync.json')              # see synchronise()
+    sync = json.load(open(sync_path)) if os.path.exists(sync_path) else None
     med, med_src = load_medial(subj)
     tr_list = trials(subj, sess)
     cams = ['c%d' % c for c in range(5)]
@@ -548,20 +622,30 @@ def build(name):
         n = (min(nf) - 1) // EVERY + 1
         idx = np.arange(n)
         t_vid = idx * EVERY / FPS
-        dt = cal['sync'][tr]['dt']                            # mocap time = video time + dt
-        if not cal['sync'][tr]['identified']:
+        dt = 0. if sync else cal['sync'][tr]['dt']            # mocap time = video time + dt
+        if not sync and not cal['sync'][tr]['identified']:
             warnings.append('%s: time offset not identified, dt=0' % tr)
         t_m, P = mocap(subj, sess, tr)
-        if t_m[-1] < t_vid[-1]:
-            warnings.append('%s: mocap ends before the video' % tr)
+        # ticks whose mocap time falls outside the trace have no ground truth: drop them,
+        # so that NaN in gt() only means a missing marker
+        inside = (t_vid + dt >= t_m[0]) & (t_vid + dt <= t_m[-1])
+        if not inside.all():
+            warnings.append('%s: %d ticks dropped (outside the mocap trace)' % (tr, int((~inside).sum())))
+        idx = idx[inside]
+        t_vid = t_vid[inside]
+        n = len(idx)
+        if n == 0:
+            warnings.append('%s: no tick inside the mocap trace, trial skipped' % tr)
+            continue
         gt_tr = to_world(sample(t_m, P, t_vid + dt), o)
         seg_start.append(len(gt))
         gt.extend(list(gt_tr))
-        t_ms.extend(list(cursor + idx * 1000 / RATE))
+        t_ms.extend(list(cursor + np.arange(n) * 1000 / RATE))
         seg.extend([k] * n)
         seg_names.append(tr)
         src.append([video(subj, sess, c, tr) for c in range(5)])
-        frames.extend([[int(i * EVERY) if i * EVERY < nf[c] else -1 for c in range(5)] for i in idx])
+        f = np.round((t_vid[:, None] - (sync['offsets'][tr] if sync else np.zeros(5))) * FPS).astype(int)   # of each camera
+        frames.extend(np.where((f >= 0) & (f < nf), f, -1).tolist())
         for method, nd in (('HRNet', 'hrnet'), ('OpenPose_highAccuracy', 'openpose')):
             for ncam in (2, 3, 5):
                 p = os.path.join(subject_dir(subj), 'MarkerData', 'Video', method, '%d-cameras' % ncam, tr + '_videoAndMocap.trc')
@@ -585,6 +669,11 @@ def build(name):
     for c in range(5):
         pb, _ = cv2.projectPoints((Pb @ S['R'][c].T + S['t'][c]).reshape(-1, 1, 3), np.zeros(3), np.zeros(3), K[c], S['D'][c])
         assert np.abs(pb.reshape(-1, 2) - project_world(Xw, E[c], K[c], S['D'][c])).max() < 1e-3, 'frames do not agree'
+    if sync:                                                        # X_cam = W (R X + t): the correction, on the camera side
+        from scipy.spatial.transform import Rotation
+        rigid = np.eye(4)
+        rigid[:3, :3], rigid[:3, 3] = Rotation.from_rotvec(sync['rigid'][:3]).as_matrix(), sync['rigid'][3:]
+        E = np.linalg.inv(np.linalg.inv(E) @ rigid)
     K_list = [K[c] for c in range(5)]
     C.write_scene(name, 'opencap', cams, K_list, E, [[video_sizes[c][0], video_sizes[c][1]] for c in range(5)], t_ms, seg,
                   seg_names, gt)
@@ -669,7 +758,7 @@ def check(name):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('command', choices=['extract', 'calibrate', 'build', 'check'])
+    ap.add_argument('command', choices=['extract', 'calibrate', 'build', 'sync', 'check'])
     ap.add_argument('scenes', nargs='*')
     a = ap.parse_args()
     if a.command == 'extract':
@@ -680,6 +769,8 @@ def main():
             calibrate(name)
         elif a.command == 'build':
             build(name)
+        elif a.command == 'sync':
+            synchronise(name)
         else:
             rows.append(check(name))
     if a.command == 'check':

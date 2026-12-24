@@ -182,6 +182,22 @@ def score(scene, path, ticks=None):
     return s
 
 
+def scored(name, path):
+    """score() of a result of the scene called so, kept beside it until the result or the ground truth changes."""
+    import pickle
+    kept = os.path.join(os.path.dirname(path), '.scores', os.path.basename(path)[:-4] + '.pkl')
+    newest = max(os.path.getmtime(path), os.path.getmtime(os.path.join(DATA, name, 'gt.npz')))
+    if os.path.exists(kept) and os.path.getmtime(kept) >= newest:
+        with open(kept, 'rb') as f:
+            return pickle.load(f)
+    s = score(Scene(name), path)
+    os.makedirs(os.path.dirname(kept), exist_ok=True)
+    with open('%s.%d' % (kept, os.getpid()), 'wb') as f:
+        pickle.dump(s, f)
+    os.replace(f.name, kept)
+    return s
+
+
 def pool(scores):
     out = {}
     for k in scores[0]:

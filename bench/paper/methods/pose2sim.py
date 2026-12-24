@@ -20,8 +20,10 @@ Choices (all listed; none tuned on our data, none read from gt.npz):
   (HALPE_26), needs feet that we do not have. Pose2Sim's COCO_17 model triangulates 13 of the 17 keypoints (no eyes, no ears):
   the 12 joints of common.JOINTS are all in it.
 - multi_person: true if the median number of detections per camera, maximum over the chosen cameras, is more than 1 (a rule
-  on the detections only). For multi_person = false Pose2Sim looks for tracked_keypoint 'Neck', which COCO_17 does not have:
-  it falls back to Nose with a warning (their code, kept).
+  on the detections only).
+- tracked_keypoint = 'RShoulder' for one person: the default 'Neck' does not exist in COCO_17, and their Config.toml suggests the
+  shoulder then. Left alone, their code falls back to the nose, which YOLO does not give of who looks away: whole stretches were
+  lost with 2 or 3 cameras (mean error 119 mm instead of 39 on office1 with YOLO26x and 3 cameras).
 - frame_rate: ceil(1 / median tick interval in s) (15 Hz on Panoptic, 25 Hz on Shelf: the ticks are the frames).
   frame_range = 'all' (the default 'auto' trims the start and end, and then the tick mapping would not be complete).
 - make_c3d = false, display_figures = false, save_filt_plots = false: output formats and figures, they do not change the numbers.
@@ -29,6 +31,7 @@ Choices (all listed; none tuned on our data, none read from gt.npz):
   needed, COCO_17 does not have them: its documentation says so).
 - The gaps: Pose2Sim's default fill_large_gaps_with = 'last_value' holds the last value over the gaps longer than 20 frames
   (their default, kept): such values are estimates in this output.
+- Pose2Sim stops with an error when it triangulates nobody in a segment: here that segment stays empty, the others go on.
 
 Variant pose2sim_ik (NOT delivered: --ik runs it and saves it as pose2sim_ik, do not use that result). After the filter, Pose2Sim's scaling and inverse
 kinematics with its COCO_17 setup (no augmentation), then the joint centres of the scaled, posed model: the origin of the child
@@ -140,6 +143,7 @@ def make_config(path, project, multi, rate):
     cfg['project'].update({'project_dir': str(project), 'multi_person': bool(multi), 'frame_rate': int(rate),
                            'frame_range': 'all'})
     cfg['pose']['pose_model'] = 'Body'
+    cfg['personAssociation']['single_person']['tracked_keypoint'] = 'RShoulder'
     cfg['triangulation']['make_c3d'] = False
     cfg['filtering'].update({'display_figures': False, 'save_filt_plots': False, 'make_c3d': False})
     cfg['kinematics'].update({'use_augmentation': False, 'parallel_workers_kinematics': False, 'make_bvh': False})
@@ -172,7 +176,12 @@ def run_segment(proj, rate, ik):
     cfg = str(proj / 'Config.toml')
     t0 = time.perf_counter()
     Pose2Sim.personAssociation(config=cfg)
-    Pose2Sim.triangulation(config=cfg)
+    try:
+        Pose2Sim.triangulation(config=cfg)
+    except Exception as e:                      # nobody passes its thresholds in this segment: nothing, the others go on
+        if 'No persons have been triangulated' not in str(e):
+            raise
+        return time.perf_counter() - t0, 0., [], []
     Pose2Sim.filtering(config=cfg)
     t_pipe = time.perf_counter() - t0
     # read before the kinematics: kinematics_all may rewrite these trc files (it adds the markers it needs)

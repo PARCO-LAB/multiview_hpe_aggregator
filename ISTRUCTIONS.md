@@ -581,6 +581,113 @@ Dal vivo via MQTT, una corsa per scena (yolo26s; CPN per h36m), nessun errore ne
 
 Vicon con i soli punti 2D è misurato solo offline. L'ingresso 3D con `mapIK` su ultimatum1, riprovato dopo la modifica a `remove_lost`, dà 4,5 cm, 1 scambio e 812 messaggi (prima 4,5, 0 e 833, una corsa ciascuno).
 
+### 6.12 Confronto con la letteratura per il paper (`bench/paper/`, 24-12-2026)
+
+Aggregatore branch `paper-bench`, COMETH branch `paper`. Tutti i metodi partono dagli stessi punti 2D (o 3D) salvati e si misurano allo stesso modo (`common.py`, 12 giunti). La configurazione di `mapIK` è stata congelata prima dei test (aggregatore `2de6964`, COMETH `204c6e9`).
+
+**Scene di test** (nessun parametro nostro è stato scelto qui):
+
+| | cosa | telecamere |
+|---|---|---|
+| Panoptic | office1, office2 (1 persona), altri minuti di haggling (3) e ultimatum1 (fino a 7) | 10 Kinect; office2 anche 31 HD |
+| H36M | S9 e S11, 55 azioni | 4 RGB |
+| Shelf | tutti i fotogrammi annotati | 5 RGB |
+| OpenCap | 9 soggetti, prove in laboratorio | 5 telefoni |
+
+Le scene di sviluppo (`dev_*`: i banchi Panoptic di §6.4 e §6.6) sono le sole usate per scegliere i parametri.
+
+**Metodi:** RapidPoseTriangulation (`rpt`), MVPose senza aspetto (`mvpose`), Pose2Sim (`pose2sim`), OpenPTrack riscritto (`openptrack`, 3D), COMETH pubblicato (`qpik`), il nostro (`mapik`) e `mean`: la nostra associazione con la semplice triangolazione o media, per separare la fusione dall'associazione. Parametri degli autori; scelte e motivi in testa a ogni file di `methods/`. Pose2Sim filtra avanti e indietro: vede il futuro, va letto come riferimento offline.
+
+```bash
+bench/paper/run_cometh.sh 4 "yolo26x vitpose" all,k6+k10 panoptic_office1      # noi, qpik, mean
+bench/paper/run_others.sh 2 "yolo26x vitpose" all,k6+k10 panoptic_office1      # letteratura (LIMIT=1800: rinuncia dopo 1800 s)
+bench/paper/run_ablation.sh 3
+.venv/bin/python bench/paper/report.py [--only h36m] [--metrics mpjpe,pck100]  # tabelle in Markdown
+.venv/bin/python bench/paper/takes.py h36m_s9,h36m_s11 vitpose all mapik rpt pose2sim   # azione per azione
+```
+
+Errore medio (mm) / giunti entro 10 cm (%), punti 2D di ViTPose. L'errore medio non conta i giunti che un metodo non dà: con poche telecamere va letto insieme alla percentuale.
+
+| | mapik | qpik | mean | rpt | mvpose | pose2sim |
+|---|---|---|---|---|---|---|
+| H36M, 4 | **41,7 / 98,7** | 81,0 / 73,8 | 47,1 / 96,9 | 48,8 / 95,9 | 51,0 / 94,3 | 43,0 / 98,4 |
+| H36M, 2 | **56,0 / 92,1** | 88,3 / 70,8 | 56,9 / 88,3 | 69,6 / 87,7 | – | 60,3 / 90,6 |
+| Shelf, 5 | 52,8 / **91,4** | 66,8 / 82,9 | 54,2 / 91,3 | 54,3 / 90,9 | 61,5 / 84,4 | **52,0** / 91,2 |
+| Shelf, 3 | **54,5 / 90,3** | 66,0 / 83,4 | 56,8 / 89,3 | 61,3 / 88,3 | 69,0 / 79,8 | 56,2 / 89,9 |
+| OpenCap, 5 | 36,9 / 97,0 | 40,2 / 95,0 | 37,1 / 97,0 | 38,3 / 97,5 | 40,9 / 96,0 | **36,7 / 97,5** |
+| OpenCap, 2 | 40,8 / 92,9 | 42,2 / 91,2 | **39,2** / 92,0 | 41,9 / 93,9 | – | 39,5 / **93,9** |
+| Panoptic, 10 | 40,5 / 97,5 | 54,8 / 92,9 | 43,1 / 97,3 | **39,9 / 97,7** | 58,7 / 81,3 | 40,5 / 97,1 |
+| Panoptic, 5 | **44,6 / 97,1** | 61,6 / 90,5 | 50,3 / 95,3 | 45,4 / 96,3 | 69,3 / 83,8 | 44,8 / 96,6 |
+| Panoptic, 3 | **46,6 / 94,6** | 71,9 / 83,7 | 58,8 / 86,4 | 58,8 / 86,7 | 121,3 / 61,6 | 54,3 / 90,1 |
+| Panoptic, 2 | 77,5 / **77,4** | 108,7 / 62,5 | **70,7** / 60,6 | 109,8 / 57,8 | 125,0 / 49,9 | 98,7 / 69,2 |
+
+Panoptic con i Kinect (3D, ViTPose):
+
+| telecamere | mapik | qpik | mean | openptrack |
+|---|---|---|---|---|
+| 10 | **42,1 / 97,8** | 52,0 / 94,5 | 45,2 / 96,4 | 85,5 / 70,5 |
+| 5 | **44,6 / 97,1** | 63,4 / 86,3 | 54,1 / 92,3 | 95,8 / 67,6 |
+| 3 | **51,6 / 92,2** | 75,2 / 79,4 | 68,2 / 85,3 | 108,9 / 62,2 |
+| 2 | **76,1 / 80,1** | 104,6 / 68,0 | 93,6 / 72,7 | 138,0 / 57,0 |
+
+- **Quando conviene:** con poche telecamere, giunti nascosti e reti imprecise. Con molte telecamere e una buona rete triangolare basta: con 10 Kinect RPT è alla pari o meglio di meno di 1 mm.
+- **H36M azione per azione** (4 telecamere, ViTPose): meglio di Pose2Sim in 46 su 55 (−1,3 mm), di RPT in 53 (−6,7). Con 2: 47 (−4,2) e 55 (−13,0).
+- **OpenCap:** alla pari con 5 telecamere; con 2 la triangolazione è meglio di 1,6 mm. I risultati di OpenCap stesso (HRNet): 35,8 con 5 telecamere e 39,3 con 2; il nostro con YOLO26x: 35,2 e 39,1.
+- **Fluidità:** su H36M l'errore di accelerazione è il più basso (9,5 mm/passo² contro 13,8 di Pose2Sim e 28 di RPT).
+- **31 telecamere HD** (office2, ViTPose, mm con 2 / 5 / 10 / 31): mapik 67 / 35,5 / 24,1 / **18,7**; rpt 144 / 90 / 31 / 20,3. Pose2Sim oltre 10 telecamere richiede 90 s per istante: non fattibile.
+- **Tempo** (un thread): 7,5 ms per istante con 1 persona e 4 RGB; con 7 persone e 5 telecamere 47 ms (RGB) e 77 ms (3D).
+
+**Arti nascosti** (`occlude.py`: 1 s ogni 2,5 s un arto sparisce da tutte le telecamere). Errore per numero di telecamere che vedono il giunto, ultimatum1, 2 RGB (`visibility.py`):
+
+| | nascosto | una telecamera | due | tutti |
+|---|---|---|---|---|
+| mapik | 118 | 107 | 67 | 76 |
+| senza prior | 129 | 146 | 72 | 85 |
+| pose2sim | 127 | 175 | 74 | 90 |
+| rpt | 369 | 392 | 82 | 141 |
+
+**Ablation** (ViTPose, mm; "nasc" = arti nascosti):
+
+| | RGB 5 | RGB 2 | nasc RGB 2 | 3D 5 | 3D 2 | OpenCap 2 | H36M S11 2 |
+|---|---|---|---|---|---|---|---|
+| completo | 44,6 | 77,5 | 79,0 | 44,6 | 76,1 | 40,8 | 54,1 |
+| senza memoria | 49,4 | 91,0 | 95,5 | 49,0 | 82,1 | 64,6 | 74,2 |
+| senza prior | 44,4 | 90,3 | 88,3 | 44,9 | 81,2 | 39,9 | 57,6 |
+| senza scostamenti dei keypoint | 51,5 | 83,7 | 88,1 | 52,0 | 80,0 | 41,3 | 55,1 |
+| senza pesi robusti | 47,4 | 74,8 | 79,5 | 48,5 | 91,2 | 40,7 | 54,5 |
+| senza confidenze | 46,2 | 80,5 | 84,0 | – | – | 40,6 | 56,1 |
+| stesso peso a ogni telecamera e direzione | **42,9** | 76,4 | 78,1 | 47,2 | 78,6 | **39,9** | **50,8** |
+| senza profondità (solo raggi) | – | – | – | 46,7 | 105,6 | – | – |
+| senza limiti articolari | 44,9 | 78,3 | 80,7 | 45,0 | 76,8 | 40,8 | 61,0 |
+| senza rete sui giunti nascosti | 44,6 | **71,8** | 81,0 | 44,6 | 77,7 | 40,8 | 53,0 |
+| senza correlazioni nel prior | 44,4 | 78,0 | 79,1 | 44,5 | 77,1 | 42,4 | 56,8 |
+| senza inclinazione / pavimento / velocità | 44,5–44,6 | 77,7–78,3 | 79,1–80,3 | 44,5–44,6 | 76,1–76,5 | 40,4–40,9 | 53,4–54,1 |
+| con i limiti appresi (OCSVM) | 44,5 | 77,4 | 78,9 | 44,6 | 76,0 | 40,8 | 54,1 |
+| senza prior, con i limiti appresi | 44,5 | 85,9 | 88,9 | 44,9 | 80,0 | 40,3 | 54,2 |
+
+- **Contano:** la memoria più di tutto; il prior con 2 telecamere; scostamenti, confidenze e pesi robusti.
+- **Non contano:** inclinazione del bacino, pavimento, dipendenza dalla velocità. Si possono togliere.
+- **Ipotesi sbagliata:** con le RGB l'errore laterale non cresce con la distanza (`MAP_LATERAL_SD`). Toglierlo migliora quasi ovunque, anche sulle scene di sviluppo (−1,5 mm con 5 telecamere). Scoperto sui test: da cambiare nella prossima versione, non nelle tabelle.
+
+**Limiti articolari appresi** (Keyvanian et al., Humanoids 2023: one-class SVM; `joint_limits.py`, vincolo nell'IK invece della sola verifica). Su AMASS solo il 29–42% del volume fra minimo e massimo è una posa umana, e il 96–98% delle pose di soggetti mai visti sta dentro. Nell'IK però non cambiano nulla se c'è il prior gaussiano; al posto del prior ne recuperano una parte.
+
+**Prior da reti neurali su AMASS.** Su soggetti mai visti battono la gaussiana (giunti nascosti: −18% da una posa sola, −28% con il tempo). Dentro l'IK:
+
+- mistura di gaussiane e rete sugli angoli: peggio della gaussiana sulle scene di sviluppo (107 e 116–130 mm contro 101 sui giunti nascosti), perché gli angoli stimati dall'IK non sono quelli della motion capture. Tolte dal codice.
+- rete sui keypoint, usata come telecamera virtuale (`hidden_keypoints.py`): sullo sviluppo −8% con 2 telecamere insieme a un oblio più rapido. Sui test 1–2 mm quando gli arti sono nascosti, ma +5,7 mm con 2 RGB e tutto visibile. Non è il motivo per cui il metodo è buono; per la prossima versione conviene spegnerla.
+
+**3D stimato da RGB** (Multi-HMR): i parametri della profondità valgono per i Kinect. Con l'incertezza misurata sulle scene di sviluppo (0,3 m, riga `mapik+mono`) OpenCap a 5 telecamere passa da 153 a 65 mm. Usarne solo i punti 2D è ancora meglio o uguale (63 mm; con 2 telecamere 70 contro 171).
+
+**Limiti del confronto, da dichiarare:**
+
+- MVPose senza la parte di aspetto (solo geometria); con 2 telecamere non trova quasi nessuno.
+- OpenPTrack riscritto da noi, con il rumore di misura del nostro laboratorio.
+- OpenCap: le telecamere non erano sincronizzate (fino a 0,23 s), quindi `make_opencap.py sync` stima ritardi e posizione comune con YOLO26x e la motion capture. Esclusi le camminate e il soggetto 6 (senza video).
+- H36M: escluse 5 azioni di S9 con video e motion capture di durata diversa.
+- Panoptic: haggling e ultimatum1 sono altri minuti delle sequenze di sviluppo; solo office1 e office2 sono sequenze nuove.
+- Prior e rete vengono da tutto AMASS (che comprende TotalCapture): non provarli su TotalCapture.
+- Metodi appresi a volume (VoxelPose e simili) non provati: si citano i numeri pubblicati.
+
 ## 7. Pubblicare
 
 ### Codice

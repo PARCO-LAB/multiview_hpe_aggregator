@@ -30,14 +30,13 @@ def main():
     a = ap.parse_args()
     scenes, nets, cols, table = a.scenes.split(','), a.nets.split(','), [], {}
     for s in scenes:
-        scene = C.Scene(s)
         for n in nets:
             r = dict(results(s, a.kind, n, a.cameras))
             if r:
                 cols.append('%s/%s' % (s.replace('panoptic_', ''), n))
             for m, path in r.items():
                 if not a.methods or m in a.methods.split(','):
-                    table.setdefault(m, {})[cols[-1]] = C.score(scene, path)
+                    table.setdefault(m, {})[cols[-1]] = C.scored(s, path)
     for metric in a.metrics.split(','):
         print('%-26s' % metric, ' '.join('%18s' % c[-18:] for c in cols), '%8s' % 'POOLED')
         for m, r in table.items():
