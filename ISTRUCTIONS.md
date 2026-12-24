@@ -594,7 +594,7 @@ Aggregatore branch `paper-bench`, COMETH branch `paper`. Tutti i metodi partono 
 | Shelf | tutti i fotogrammi annotati | 5 RGB |
 | OpenCap | 9 soggetti, prove in laboratorio | 5 telefoni |
 
-Le scene di sviluppo (`dev_*`: i banchi Panoptic di §6.4 e §6.6) sono le sole usate per scegliere i parametri.
+Le scene di sviluppo (`dev_*`: i banchi Panoptic di §6.4 e §6.6) sono le sole usate per scegliere i parametri. Lì, con YOLO26s e ViTPose insieme, `mapik` fa 45,5 / 48,5 / 78,4 mm con 5 / 3 / 2 RGB (Pose2Sim 45,7 / 54,0 / 111,5; RPT 46,6 / 63,9 / 102,4).
 
 **Metodi:** RapidPoseTriangulation (`rpt`), MVPose senza aspetto (`mvpose`), Pose2Sim (`pose2sim`), OpenPTrack riscritto (`openptrack`, 3D), COMETH pubblicato (`qpik`), il nostro (`mapik`) e `mean`: la nostra associazione con la semplice triangolazione o media, per separare la fusione dall'associazione. Parametri degli autori; scelte e motivi in testa a ogni file di `methods/`. Pose2Sim filtra avanti e indietro: vede il futuro, va letto come riferimento offline.
 
@@ -667,7 +667,7 @@ Panoptic con i Kinect (3D, ViTPose):
 
 - **Contano:** la memoria più di tutto; il prior con 2 telecamere; scostamenti, confidenze e pesi robusti.
 - **Non contano:** inclinazione del bacino, pavimento, dipendenza dalla velocità. Si possono togliere.
-- **Ipotesi sbagliata:** con le RGB l'errore laterale non cresce con la distanza (`MAP_LATERAL_SD`). Toglierlo migliora quasi ovunque, anche sulle scene di sviluppo (−1,5 mm con 5 telecamere). Scoperto sui test: da cambiare nella prossima versione, non nelle tabelle.
+- **Ipotesi sbagliata:** con le RGB l'errore laterale non cresce con la distanza (`MAP_LATERAL_SD`). Toglierlo migliora quasi ovunque, anche sulle scene di sviluppo (−1,5 mm con 5 telecamere). Scoperto sui test: da cambiare nella prossima versione, non nelle tabelle. Con questa modifica (`--off cov`, a posteriori, ViTPose): H36M 40,4 con 4 telecamere e 52,5 con 2; Shelf 51,9; Panoptic 39,7 / 42,9 / 44,6 / 76,4 con 10 / 5 / 3 / 2; OpenCap 36,7 e 39,9. Per i Kinect invece la direzione conta e va tenuta.
 
 **Limiti articolari appresi** (Keyvanian et al., Humanoids 2023: one-class SVM; `joint_limits.py`, vincolo nell'IK invece della sola verifica). Su AMASS solo il 29–42% del volume fra minimo e massimo è una posa umana, e il 96–98% delle pose di soggetti mai visti sta dentro. Nell'IK però non cambiano nulla se c'è il prior gaussiano; al posto del prior ne recuperano una parte.
 
