@@ -735,13 +735,21 @@ Confronto con gli altri metodi che danno un'incertezza, scene a una persona. "Ma
 | cotton | 39% | 67% | 8,0 cm | 10,6 cm |
 | kwon | 92% | 85% | 11,7 cm | 16,6 cm |
 
-(H36M, cinque soggetti.) Le covarianze di Cotton e Kwon sono quelle del metodo, non calibrate: Cotton segnala lo stesso eccesso di fiducia nel suo articolo. Il margine invece non dipende dalla scala.
+(H36M, cinque soggetti.) Qui le covarianze di Cotton e Kwon sono quelle del metodo, non calibrate, mentre la nostra lo è: **il confronto non è alla pari**. Con la stessa calibrazione per tutti e tre, stimata su S9 e S11 (`calibration.py fit h36m_five --on h36m_two --method ...`, modello `single`, che non usa quante camere vedono il giunto), quasi tutto il vantaggio su Cotton sparisce:
+
+| calibrati sugli stessi dati | regione al 95%, 4 / 2 camere | margine, 4 camere | 2 camere |
+|---|---|---|---|
+| mapik2 | 94% / 92% | 5,8 cm | 8,5 cm |
+| cotton (offline) | 92% / 93% | 6,4 cm | 8,7 cm |
+| kwon | 97% / 91% | 9,9 cm | 14,6 cm |
+
+Nel paper va usata questa tabella, non la precedente.
 
 **Limiti da dichiarare:**
 
 - **Contare le camere basta quasi sempre.** Una varianza fissa per ogni numero di camere che vedono il giunto (`views`, stimata allo stesso modo) copre altrettanto bene. La covarianza della posa aggiunge qualcosa con due camere RGB e occlusioni: margine più stretto del 14–17% su office2, haggling e ultimatum. Negli altri casi è alla pari, con 2 Kinect a volte un po' peggio.
 - **Scene di Panoptic non del tutto indipendenti:** haggling e ultimatum1 sono altri minuti di sequenze usate per la calibrazione. Nuovi davvero sono office1, office2, tools1 e H36M; il guadagno con due RGB, tra questi, si vede solo su office2 (l'unico con molte occlusioni).
-- **Persone che nessuna camera rileva:** la regione al 90% ne contiene il 15–35%. Lo scheletro segue i rilevamenti di un vicino: è un errore di associazione, che la covarianza non può sapere.
+- **Persone che nessuna camera rileva:** la regione al 90% ne contiene il 15–35%. Attenzione: la classe è definita da rilevamenti a più di 60 px dalla verità, quindi è scelta in parte sull'errore stesso. Prima qui c'era scritto che lo scheletro segue i rilevamenti di un vicino: **era sbagliato**, vedi sotto.
 - L'errore di ogni giunto è poco correlato con quello previsto (0–0,4 su Panoptic, negativo su H36M con 4 camere): lì domina la differenza tra il punto della rete e quello della verità a terra.
 - La calibrazione vale per punti 2D simili a quelli di YOLO26 e ViTPose; non è stata provata con Multi-HMR.
 - È un margine calcolato a tavolino: nessun robot, e nessuna garanzia ai fini delle norme di sicurezza.
@@ -755,6 +763,62 @@ METHODS=mapik EXTRA=--covariance bench/paper/run_cometh.sh 3 "vitpose" all h36m_
 `mapik2` è migliore di Kwon in 74 riprese su 74 (-16,6 mm con 4 telecamere, -27,2 con 2).
 
 Attenzione alla RAM: Kwon con molte persone supera i 7 GB, e più metodi insieme hanno esaurito i 31 GB di parco06 e fatto chiudere anche T3 Code.
+
+#### Persone mancanti e robot virtuale (24-12-2026)
+
+**Scambi di persona: quasi non esistono.** Seguendo quali rilevamenti alimentano ogni scheletro (RGB, scene di sviluppo), quelli certi sono 43 istanti su circa 6300, in una sola registrazione (ultimatum, YOLO26s, k6+k10). Con 5 camere su `dev_sports` ce ne sono altri 363, con errore di 5–6 cm: probabilmente è l'identità nella verità a terra, non verificato. Gli errori gravi sono altri due: persone quasi del tutto coperte e localizzate male, e **persone che mancano dall'uscita**, che nessuna misura di copertura contava.
+
+**Chi manca sta entrando.** Con due camere, una persona nuova compare solo quando la vedono entrambe. Secondi dall'ingresso, media (massimo) sulle coppie di camere, ViTPose (`entrances.py`; solo 12 ingressi in tutto; Pose2Sim su Campus gira con una coppia su tre, con le altre va in errore):
+
+| scena | ingressi | la vede una camera | mapik2 | pose2sim | rpt | mvpose |
+|---|---|---|---|---|---|---|
+| panoptic_haggling | 3 | 0,1 (0,6) | 0,8 (1,3) | 0,5 (1,7) | 0,9 (1,8) | 0,8 (1,5) |
+| panoptic_ultimatum2 | 1 | 0,2 (0,9) | 1,4 (1,9) | 1,6 (2,0) | 1,3 (1,9) | 0,9 (1,2) |
+| campus | 3 | 0,0 (0,1) | 4,5 (17,2) | 7,0 (18,1) | 4,8 (17,1) | 3,5 (17,1) |
+
+**Regioni da una camera (`+1`).** Una persona che nessuno scheletro spiega si colloca lungo il raggio con la lunghezza apparente degli arti e le caviglie sul pavimento: errore mediano sulla distanza circa 2% (sviluppo), con una regione lunga nella direzione dello sguardo e stretta di lato.
+
+**Robot virtuale** (`guard.py`): un punto a caso nella scena deve fermarsi se un giunto di chiunque è entro 0,5 m, ora o nei prossimi 0,4 s. Contano tutte le persone, anche quelle che il metodo non dà. Parametri stimati su sviluppo e congelati nel commit `74a03fa` prima di aprire le scene nuove. Tempo fermo inutilmente (%), a parità di pericoli mancati (1%; Campus 2%), RGB:
+
+| | sviluppo (incrociata), 2 camere | haggling2 + ultimatum2, 2 | 3 e 5 | campus (2% mancati), 2 | 3 |
+|---|---|---|---|---|---|
+| margine fisso, solo scheletri | 94,9 | 44,6 | 5,3 | 61,2 | 60,1 |
+| margine fisso, +1 | 21,4 | 9,3 | 4,9 | 15,6 | 6,9 |
+| previsione + numero di camere, +1 | 21,0 | 8,5 | 3,9 | 23,5 | **4,8** |
+| previsione + covarianza di `mapik2`, +1 | **13,4** | **7,3** | **3,9** | 18,8 | 5,0 |
+| ogni camera da sola, senza fusione | – | 17,5 | 12,4 | 25,8 | 14,2 |
+| mvpose, margine fisso, +1 | – | 8,8 | 6,8 | 27,9 | 10,7 |
+| pose2sim, previsione, +1 | – | 10,0 | 4,4 | (10,9, una coppia) | 6,7 |
+| rpt, previsione, +1 | – | 12,9 | 4,3 | 23,8 | 12,2 |
+
+- **Con due camere conta soprattutto `+1`**, e aiuta tutti i metodi: non è un pregio di `mapik2`.
+- **La covarianza della posa** aggiunge qualcosa solo con due camere RGB: 7,3 contro 8,5 su haggling2 + ultimatum2 (tutto da ultimatum2: 9,1 contro 11,7; su haggling2 5,5 contro 5,5), 6,7 contro 7,1 sulle quattro scene Panoptic già viste. Con 3 o 5 camere e con i Kinect è alla pari. Su Campus con due camere il margine fisso è migliore (15,6).
+- **Soglia fissata su sviluppo per l'1% di mancati** (`cal +1`): 0,3–0,7% su Panoptic (prudente), ma 1,1–3,4% su Campus: all'aperto e con immagini 360x288 **la garanzia non si trasferisce**.
+- **Indizi online** (residuo, velocità, copertura da parte di altri): margine più stretto del 2–12% in validazione incrociata, peggiore copertura su ultimatum. Non adottati.
+- **Tenere le persone perse** per 2 o 10 s: con `+1` non serve.
+
+**Terzo test, precisione** (scene mai aperte prima, `mapik2` congelato; mm / % entro 10 cm; media di YOLO26x e ViTPose, quattro coppie di Kinect):
+
+| | mapik2 | pose2sim | rpt | mvpose |
+|---|---|---|---|---|
+| haggling2, 2 | **53,2 / 90,7** | 63,0 / 85,5 | 68,7 / 78,4 | 61,7 / 85,4 |
+| haggling2, 3 | **38,6 / 97,4** | 40,6 / 96,6 | 45,3 / 94,1 | 58,4 / 88,8 |
+| haggling2, 5 | **33,7 / 99,4** | 35,3 / 99,0 | 35,5 / 98,8 | 46,5 / 94,9 |
+| ultimatum2, 2 | **80,4 / 71,8** | 117,0 / 58,8 | 119,7 / 56,5 | 111,3 / 69,8 |
+| ultimatum2, 3 | **41,1 / 96,8** | 60,5 / 91,4 | 62,3 / 90,7 | 136,9 / 64,8 |
+| campus, 2 | **110,6 / 45,7** | (148,7 / 32,6, una coppia) | 110,7 / 28,8 | 117,8 / 27,2 |
+| campus, 3 | **91,8 / 65,7** | 111,3 / 62,8 | 98,0 / 46,8 | 108,3 / 50,2 |
+
+Su ultimatum2 con due camere `mapik2` trova il 90,0% delle persone, MVPose il 96,4%.
+
+**Limiti:** haggling2 e ultimatum2 sono altri minuti di sequenze già usate per lo sviluppo (persone nuove su haggling2); solo Campus è un dataset nuovo. Il robot è un punto simulato, senza la sagoma del corpo, e l'1% di mancati è lontanissimo da ciò che chiedono le norme. `160906_band4` non si può usare: i video dei Kinect non hanno le tabelle di sincronizzazione.
+
+**Letteratura** (note in `~/.cache/paper/literature_association.md`): il lavoro più vicino è Thumm et al. 2026 (arXiv 2604.15221, regioni conformi su pose previste e verifica del robot), che assume una sola persona sempre presente e lascia a lavori futuri chi entra o esce. Da citare anche il monitoraggio delle occlusioni con più sensori (NIST 2012) e la ricostruzione da sagome (Fraunhofer), che trattano lo spazio non visto in modo prudente. Kwon: il testo dell'articolo dà i parametri solo in grafici, quindi valgono i valori del loro codice.
+
+```bash
+.venv/bin/python bench/paper/guard.py cross|fit|test new campus --methods mapik2,rpt,mvpose,pose2sim,cameras
+.venv/bin/python bench/paper/entrances.py
+```
 
 #### Versione 1 (`mapik`): primi test
 
