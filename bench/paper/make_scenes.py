@@ -1,0 +1,152 @@
+"""Scenes of the comparison: cameras, ticks and ground truth (no detections: detect.py makes them from frames.json).
+
+    ~/collaborice_ws/.venv/bin/python bench/paper/make_scenes.py panoptic|shelf|dev
+
+- panoptic (test): office1 and office2 (one person); haggling and ultimatum1 on minutes that were never used to choose any
+  parameter of COMETH, seen by all the 10 Kinects (5 of them never used either); office2 also by the 31 HD cameras.
+- shelf: the frames of bench/shelf (290-600, the usual test range, and 2350-3199).
+- dev: the scenes on which the parameters of mapIK were chosen, from the recordings already made (yolo26s, vitpose).
+
+frames.json: {"kind", "source": [per camera], "frame": [T x C, -1 = missing]}. Ticks at 15 Hz (25 on Shelf). The Kinects are
+not synchronised: each tick takes the frame closest in time (up to 17 ms away).
+"""
+import gzip
+import json
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.expanduser('~/mqtt_maeve_cpp/tool'), os.path.expanduser('~/mqtt_maeve_cpp')]
+import common as C  # noqa: E402
+
+NAS = os.path.expanduser('~/nas/dataset')
+BENCH = os.path.dirname(HERE)
+PARTS = ['nose', 'left_ear', 'right_ear', 'left_shoulder', 'right_shoulder', 'left_elbow', 'right_elbow', 'left_wrist',
+         'right_wrist', 'left_hip', 'right_hip', 'left_knee', 'right_knee', 'left_ankle', 'right_ankle']   # old format
+TO12 = [PARTS.index(j) for j in C.JOINTS]
+TEST = {'panoptic_office1': ('170915_office1', 3452, 5252), 'panoptic_office2': ('170407_office2', 2050, 3850),
+        'panoptic_haggling': ('170407_haggling_a1', 8000, 9800), 'panoptic_ultimatum': ('160422_ultimatum1', 12000, 13800)}
+DEV = {'dev_haggling': 'panoptic', 'dev_ultimatum': 'panoptic_160422_ultimatum1', 'dev_sports': 'panoptic_161029_sports1',
+       'dev_build': 'panoptic_161029_build1'}
+
+
+def frames_json(name, **k):
+    json.dump(k, open(os.path.join(C.DATA, name, 'frames.json'), 'w'))
+
+
+def at_ticks(times, people, ticks):
+    """[{id: 12 x 3}] at times -> T x P x 12 x 3 at the ticks, interpolated, NaN where one of the two frames is missing."""
+    ids = sorted({i for p in people for i in p})
+    a = np.full((len(times), len(ids), 12, 3), np.nan)
+    for k, p in enumerate(people):
+        for i, x in p.items():
+            a[k, ids.index(i)] = x
+    x = np.interp(ticks, times, np.arange(len(times)))
+    i = np.minimum(x.astype(int), len(times) - 2)
+    w = (x - i)[:, None, None, None]
+    return np.where(w == 0, a[i], a[i] * (1 - w) + a[i + 1] * w)
+
+
+def joints12(keypoints):
+    return np.array([keypoints[i] if len(keypoints[i]) == 3 and keypoints[i][0] is not None else [np.nan] * 3 for i in TO12], float)
+
+
+def nearest(times, ticks, limit):
+    i = np.clip(np.searchsorted(times, ticks), 1, len(times) - 1)
+    i -= ticks - times[i - 1] < times[i] - ticks
+    return np.where(np.abs(times[i] - ticks) <= limit, i, -1)
+
+
+def panoptic(name, sequence, a, b, hd=False):
+    from concurrent.futures import ThreadPoolExecutor
+    from panoptic import PAN2BENCH, PanopticKinectSource, Sequence
+    root = '%s/panoptic-toolbox/%s' % (NAS, sequence)
+    seq = Sequence(root)
+    with ThreadPoolExecutor(16) as pool:
+        g = [x for x in pool.map(seq.ground_truth, range(a, b + 1)) if x]
+    times = np.array([x['timestamp'] for x in g])
+    people = [{p['id']: joints12(p['keypoints']) for p in x['people']} for x in g]
+    if hd:
+        cal = [c for c in json.load(open('%s/calibration_%s.json' % (root, sequence)))['cameras'] if c['type'] == 'hd']
+        cal = [c for c in cal if os.path.exists('%s/hdVideos/hd_%s.mp4' % (root, c['name']))]
+        E = []
+        for c in cal:
+            R, t = np.array(c['R']), np.array(c['t']).reshape(3)
+            M = np.eye(4)
+            M[:3, :3], M[:3, 3] = R.T, -R.T @ t
+            M = PAN2BENCH @ M                       # camera (cm) -> world (m): the scale goes to the translation only
+            M[:3, :3] *= 100
+            E.append(M)
+        ticks, every = times[::2], [x['hd'] for x in g][::2]
+        C.write_scene(name, 'panoptic', ['h' + c['name'][3:] for c in cal], [c['K'] for c in cal], E, [c['resolution'] for c in cal],
+                      ticks, np.zeros(len(ticks), int), [sequence], at_ticks(times, people, ticks))
+        # The videos start at the HD frame 0
+        frames_json(name, kind='video', source=['%s/hdVideos/hd_%s.mp4' % (root, c['name']) for c in cal],
+                    frame=[[h] * len(cal) for h in every], dist=[c['distCoef'] for c in cal])
+    else:
+        ticks = np.arange(times[0], times[-1], 1000 / 15)
+        src = [PanopticKinectSource(root, n, (a - 5, b + 5)) for n in range(1, 11)]
+        frame = np.stack([nearest(np.array([t for _, t in s.frames]), ticks, 25) for s in src], 1)
+        frame = np.where(frame >= 0, np.stack([np.array([i for i, _ in s.frames])[frame[:, k]] for k, s in enumerate(src)], 1), -1)
+        C.write_scene(name, 'panoptic', ['k%d' % s.node for s in src], [s.K for s in src], [seq.extrinsics(s.node) for s in src],
+                      [(1920, 1080)] * 10, ticks, np.zeros(len(ticks), int), [sequence], at_ticks(times, people, ticks))
+        frames_json(name, kind='kinect', source=[[root, s.node] for s in src], frame=frame.tolist(),
+                    dist=[np.ravel(s.s['distCoeffs_color'])[:5].tolist() for s in src])
+    print(name, len(ticks), 'ticks, people per tick', np.isfinite(at_ticks(times, people, ticks)[..., 0]).any(-1).sum(1).mean(), flush=True)
+
+
+def from_bench(name, bench, dataset, rate, nets):
+    """A scene out of an existing bench and of its recordings."""
+    folder = os.path.join(BENCH, bench, 'data')
+    cams = open(os.path.join(BENCH, bench, 'cfg', 'cameras')).read().split()
+    meta = [json.load(open('%s/%s_meta.json' % (folder, c))) for c in cams]
+    g = json.load(gzip.open(folder + '/gt.json.gz', 'rt'))
+    times = np.array([x['timestamp'] for x in g])
+    people = [{p['id']: joints12(p['keypoints']) for p in x['people']} for x in g]
+    ticks = times if rate is None else np.arange(times[0], times[-1], 1000 / rate)
+    gaps = np.flatnonzero(np.diff(ticks) > 1500) + 1
+    segment = np.searchsorted(gaps, np.arange(len(ticks)), side='right')
+    E = [np.array(m['extrinsics'], float) for m in meta]
+    for e in E:                                      # rounded to 5 digits in the meta files
+        u, _, vt = np.linalg.svd(e[:3, :3])
+        e[:3, :3] = u @ vt
+    C.write_scene(name, dataset, cams, [m['camera']['K'] for m in meta], E, [m['camera']['resolution'].split('x') for m in meta], ticks,
+                  segment, ['%s_%d' % (bench, k) for k in range(len(gaps) + 1)], at_ticks(times, people, ticks))
+    coco = [C.COCO.index(p) for p in PARTS]
+    for net, out in nets.items():
+        for kind, pattern in (('2d', '%s/%s_%s_2d.json.gz'), ('3d', '%s/%s_%s.json.gz')):
+            rows, paths = [], [pattern % (folder, c, net) for c in cams]
+            if not all(map(os.path.exists, paths)):
+                continue
+            for k, path in enumerate(paths):
+                r = json.load(gzip.open(path, 'rt'))
+                for tick, i in enumerate(nearest(np.array([m['timestamp'] for m in r], float), ticks, 40)):
+                    for p in (r[i]['people2d'] if kind == '2d' else r[i]['continuousState']) if i >= 0 else []:
+                        q, kp = p['keypoints'] if kind == '2d' else p, np.full((17, 3), np.nan)
+                        for j, x in zip(coco, q):
+                            if len(x) >= 3 and x[0] is not None:
+                                kp[j] = x[:3]
+                        if kind == '2d':
+                            kp[np.isnan(kp[:, 0]), 2] = 0
+                        rows.append((tick, k, p.get('score', 1.) if kind == '2d' else 1., kp))
+            C.write_detections(name, out, kind, *zip(*rows))
+    print(name, len(ticks), 'ticks', len(gaps) + 1, 'segments', C.Scene(name).nets('2d'), C.Scene(name).nets('3d'), flush=True)
+
+
+if __name__ == '__main__':
+    what = sys.argv[1]
+    if what == 'panoptic':
+        for n, v in TEST.items():
+            panoptic(n, *v)
+        panoptic('panoptic_office2_hd', *TEST['panoptic_office2'], hd=True)
+    if what == 'shelf':
+        from_bench('shelf', 'shelf', 'shelf', None, {'new': 'multihmr'})
+        d = [sorted(f for f in os.listdir('%s/Shelf/Camera%d' % (NAS, c)) if f.endswith('.png') and not f.startswith('.')) for c in range(5)]
+        ids = [m['frame_id'] for m in json.load(gzip.open(BENCH + '/shelf/data/s0_new.json.gz', 'rt'))]
+        frames_json('shelf', kind='images', source=['%s/Shelf/Camera%d' % (NAS, c) for c in range(5)], frame=[[i] * 5 for i in ids],
+                    names=d, dist=[None] * 5)
+    if what == 'dev':
+        for n, b in DEV.items():
+            from_bench(n, b, 'panoptic', 15, {'yolo26s': 'yolo26s', 'vitpose': 'vitpose', 'multihmr': 'multihmr', 'new': 'rtmpose'})
