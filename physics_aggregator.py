@@ -64,10 +64,17 @@ class DynamicAggregator(Aggregator):
         model = self._new_dynamic_skeleton(None)
 
         # With a prior on the poses: IK that also weighs the cameras, the previous pose and the prior by their uncertainty
-        self.prior = None
+        self.prior, self.map_options = None, {}
         if GlobalOption.COMETH_PRIOR:
             from COMETH.COMETH.pose_prior import PosePrior
-            self.prior = PosePrior(GlobalOption.COMETH_PRIOR, [model._nimble.getDofByIndex(i).getName() for i in range(model._nimble.getNumDofs())])
+            dofs = [model._nimble.getDofByIndex(i).getName() for i in range(model._nimble.getNumDofs())]
+            self.prior = PosePrior(GlobalOption.COMETH_PRIOR, dofs)
+            if GlobalOption.COMETH_LIMITS:
+                from COMETH.COMETH.joint_limits import JointLimits
+                self.map_options["limits"] = JointLimits(GlobalOption.COMETH_LIMITS, dofs)
+            if GlobalOption.COMETH_NETWORK:
+                from COMETH.COMETH.hidden_keypoints import KeypointNetwork
+                self.map_options["network"] = KeypointNetwork(GlobalOption.COMETH_NETWORK, model.kps)
 
     def _new_dynamic_skeleton(self, name):
         skeleton = DynamicSkeleton(
@@ -130,7 +137,7 @@ class DynamicAggregator(Aggregator):
                 s.qpIK(targets,dt=dt,**self.floor)
             else:
                 positions = [self.subscriber.camera_positions.get(camera_of[id(m)]) for m in s.measurements]
-                s.mapIK(targets,positions,self.prior,dt=dt,up=GlobalOption.ARROW_UP * np.eye(3)[GlobalOption.HEIGHT_AXIS],**self.floor)
+                s.mapIK(targets,positions,self.prior,dt=dt,up=GlobalOption.ARROW_UP * np.eye(3)[GlobalOption.HEIGHT_AXIS],**self.floor,**self.map_options)
             s.pose = s.to_numpy().reshape(-1,3)
         
 

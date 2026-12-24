@@ -31,6 +31,7 @@ class RayAggregator(DynamicAggregator):
         if self.prior is None:
             raise ValueError("2D input needs a prior on the poses: set [GENERAL] cometh-prior")
         self.up = GlobalOption.ARROW_UP * np.eye(3)[GlobalOption.HEIGHT_AXIS]
+        self.confidences = {}       # of the joints of each person of the current step, by id() of its rays
 
     # ----------------- Rays -----------------
     def people_rays(self, message, calibration):
@@ -43,6 +44,7 @@ class RayAggregator(DynamicAggregator):
             u /= np.linalg.norm(u, axis=1, keepdims=True)
             if np.isfinite(u[self.mapping, 0]).sum() >= GlobalOption.MINIMUM_POINTS_SKELETON:
                 people.append(u)
+                self.confidences[id(u)] = np.array([k[2] if len(k) > 2 else 1. for k in p["keypoints"]], dtype=float)[self.mapping]
         return people
 
     def center(self, camera):
@@ -114,7 +116,7 @@ class RayAggregator(DynamicAggregator):
         if len(timestamps) == 0 or any(t == -1 for t in timestamps):
             return {}
         now = max(timestamps)
-        detections = {}
+        detections, self.confidences = {}, {}
         for (camera, _), messages in data.items():
             calibration = self.subscriber.camera_calibrations.get(camera)
             if calibration is None:
@@ -245,10 +247,11 @@ class RayAggregator(DynamicAggregator):
             self.s12.load_from_numpy(points, s.kps)
             s.load_from_BODY12(self.s12)
             s.estimate_scale()
-        options = dict(dt=dt, up=self.up, **self.floor)
+        options = dict(dt=dt, up=self.up, **self.floor, **self.map_options)
         if s.pose is None:
             s.mapIK([s.first_points], [None], self.prior, **options)
         else:
-            s.mapIK([m[self.mapping] for m in s.measurements], [self.center(c) for c in s.measurement_cameras], self.prior, rays=True, **options)
+            s.mapIK([m[self.mapping] for m in s.measurements], [self.center(c) for c in s.measurement_cameras], self.prior, rays=True,
+                    confidences=[self.confidences[id(m)] for m in s.measurements], **options)
         s.pose = s.to_numpy().reshape(-1, 3)
         s.spread = s.keypoint_covariance.mean(axis=0) / GlobalOption.COMETH_RAY_TOLERANCE**2

@@ -9,7 +9,8 @@ A scene is a folder data/<scene>/ (git-ignored):
   people or other action): methods with a memory start again.
 - gt.npz: pose (T x P x 12 x 3, NaN = not annotated), order JOINTS. A person keeps the index P for a whole segment.
 - <net>_2d.npz, <net>_3d.npz: the detections of every camera on its own, one row each: tick (row of t), cam, score,
-  kp (M x 17 x 3). 2D: u, v (pixels, lens distortion ALREADY removed: use K alone), confidence; not seen = NaN, NaN, 0.
+  kp (M x 17 x 3). 2D: u, v (pixels, lens distortion ALREADY removed: use K alone), confidence; not seen = NaN, NaN, 0
+  (the file has every point with its confidence, snapshots() applies the threshold SEEN unless raw=True).
   3D: position in the world (m), NaN = not seen. Order COCO.
 
 A result is results/<scene>/<method>__<net>__<2d|3d>__<cameras>.npz: pose (N x 12 x 3, m, NaN = not estimated), tick (N),
@@ -28,6 +29,7 @@ COCO = ['nose', 'left_eye', 'right_eye', 'left_ear', 'right_ear', 'left_shoulder
         'right_ankle']
 JOINTS = COCO[5:]                       # the 12 joints that every method gives and every ground truth has
 NETS = ['yolo26n', 'yolo26x', 'vitpose', 'multihmr']
+SEEN = {'vitpose': 0.3}                 # a 2D point under this confidence (others 0.5, as on the edge node) is not seen
 
 
 class Scene:
@@ -60,12 +62,14 @@ class Scene:
     def nets(self, kind):
         return [f[:-len('_%s.npz' % kind)] for f in sorted(os.listdir(self.root)) if f.endswith('_%s.npz' % kind)]
 
-    def snapshots(self, net, kind='2d', cameras='all'):
+    def snapshots(self, net, kind='2d', cameras='all', raw=False):
         """-> for every tick, {camera index: people x 17 x 3}. Every chosen camera is there, perhaps with 0 people."""
         d = np.load(os.path.join(self.root, '%s_%s.npz' % (net, kind)))
         cams = self.camera_subset(cameras)
         out = [{c: [] for c in cams} for _ in self.t]
         kp = d['kp'].astype(float)
+        if kind == '2d' and not raw:
+            kp[~(kp[..., 2] >= SEEN.get(net.replace('-occ', ''), 0.5))] = np.nan, np.nan, 0
         for i, (t, c) in enumerate(zip(d['tick'], d['cam'])):
             if c in out[t]:
                 out[t][c].append(kp[i])
@@ -90,9 +94,12 @@ def write_scene(name, dataset, cameras, K, E, size, t, segment, segment_names, g
 
 
 def write_detections(name, net, kind, tick, cam, score, kp):
-    np.savez_compressed(os.path.join(DATA, name, '%s_%s.npz' % (net, kind)), tick=np.asarray(tick, np.int32),
+    path = os.path.join(DATA, name, '%s_%s' % (net, kind))
+    tmp = '%s.%d.tmp.npz' % (path, os.getpid())
+    np.savez_compressed(tmp, tick=np.asarray(tick, np.int32),
                         cam=np.asarray(cam, np.int16), score=np.asarray(score, np.float32),
                         kp=np.asarray(kp, np.float32).reshape(-1, 17, 3))
+    os.replace(tmp, path + '.npz')
 
 
 def result_path(scene, method, net, kind, cameras='all'):
@@ -205,11 +212,12 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser(description='Score the results of a scene')
     ap.add_argument('scene')
     ap.add_argument('--method', default='')
+    ap.add_argument('--ticks', type=int, help='score the first ticks only')
     a = ap.parse_args()
     sc, keys = Scene(a.scene), ['mpjpe', 'median', 'pck100', 'pck50', 'recall', 'recall100', 'invalid', 'f1', 'switches', 'accel', 'ms']
     print('%-46s' % a.scene, ' '.join('%9s' % k for k in keys))
     folder = os.path.join(RESULTS, a.scene)
     for f in sorted(os.listdir(folder)):
         if f.startswith(a.method) and f.endswith('.npz') and '.tmp.' not in f:
-            r = summary(score(sc, os.path.join(folder, f)))
+            r = summary(score(sc, os.path.join(folder, f), None if a.ticks is None else np.arange(len(sc)) < a.ticks))
             print('%-46s' % f[:-4], ' '.join('%9s' % ('-' if r[k] is None else '%.1f' % r[k]) for k in keys))
