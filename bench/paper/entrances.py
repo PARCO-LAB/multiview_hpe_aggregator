@@ -19,7 +19,7 @@ from guard import TWO, cameras_of  # noqa: E402
 from visibility import views  # noqa: E402
 
 SCENES = ['dev_haggling', 'dev_sports', 'panoptic_haggling', 'panoptic_ultimatum', 'panoptic_haggling2', 'panoptic_ultimatum2', 'campus']
-METHODS = ['mapik2', 'kwon', 'pose2sim', 'rpt', 'mvpose']
+METHODS = ['mapik3', 'mapik2', 'kwon', 'pose2sim', 'rpt', 'mvpose']
 
 
 def delays(name, net, cameras):

@@ -19,7 +19,8 @@ Spread of a joint at the horizon h (one-sided, Student t is only used to fit):
 
 +1: also the people that only one camera sees, whom no skeleton explains. Triangulation cannot place them, but the apparent
 length of the limbs and the ankles on the floor tell the distance within a few percent: a region long in the direction of the
-sight, short across. The method 'cameras' has nothing else: each camera on its own, no fusion. Everything that is learned (g, a, b, base, s, distance) comes from the dev scenes.
+sight, short across. The method 'cameras' has nothing else: each camera on its own, no fusion. The method 'unproven' has no skeleton at
+all: it stops near every place that no camera proves free (the cautious rule of the safety systems). Everything that is learned (g, a, b, base, s, distance) comes from the dev scenes.
 """
 import argparse
 import json
@@ -30,7 +31,7 @@ import warnings
 from multiprocessing import Pool
 
 import numpy as np
-from scipy import optimize, special
+from scipy import ndimage, optimize, special
 from scipy.optimize import linear_sum_assignment
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -39,13 +40,14 @@ import common as C  # noqa: E402
 R, Q, STEPS, SECONDS = .5, 120, (0, 1, 2, 3), .4                       # horizons: STEPS / 3 of SECONDS
 START, EVERY = 1., 3                                                    # s left out of each recording; ticks scored: 1 of EVERY
 DEV = ['dev_haggling', 'dev_sports', 'dev_build', 'dev_ultimatum']
-TWO, MORE = ['k6+k10', 'k6+k8', 'k7+k9', 'k8+k10'], ['k6+k8+k10', 'k6+k7+k8+k9+k10']
+ONE, TWO, MORE = ['k6', 'k8', 'k10'], ['k6+k10', 'k6+k8', 'k7+k9', 'k8+k10'], ['k6+k8+k10', 'k6+k7+k8+k9+k10']
 NEW = ['panoptic_haggling2', 'panoptic_ultimatum2']    # nobody had run anything on them, nor on campus, before guard.json
 GROUPS = {'dev': DEV, 'new': NEW, 'seen': ['panoptic_haggling', 'panoptic_ultimatum', 'panoptic_office1', 'panoptic_office2'], 'campus': ['campus'], **{s: [s] for s in NEW}}
 MODELS = ['fixed', 'fixed+v', 'views', 'cal']
 LIMBS = [((0, 1), (6, 7), .50), ((6,), (8,), .42), ((7,), (9,), .42), ((8,), (10,), .42), ((9,), (11,), .42), ((0,), (2,), .29),
          ((1,), (3,), .29), ((2,), (4,), .25), ((3,), (5,), .25), ((0,), (1,), .34)]        # JOINTS, m
 MISSED = (5, 2, 1)                                                      # % of the dangers, where the curves are compared
+MONITORED = False       # the robot only where at least one of the cameras sees it (--monitored)
 OUT = os.path.join(C.HERE, 'guard.json')
 
 
@@ -53,7 +55,7 @@ OUT = os.path.join(C.HERE, 'guard.json')
 def output(job):
     """The result of a method with, for each row, velocity of the joints (0.35 s of its own past), covariance, cameras."""
     name, method, net, kind, cameras = job
-    if method == 'cameras':
+    if method in ('cameras', 'unproven'):
         n = len(C.Scene(name))
         return dict(pose=np.zeros((0, 12, 3)), tick=np.zeros(0, int), velocity=np.zeros((0, 12, 3)), first=np.zeros(n + 1, int),
                     cov=np.zeros((0, 12, 3, 3)), views=np.zeros((0, 12), int))
@@ -195,6 +197,47 @@ def alone(job, r, par, gate=.3):
     return out
 
 
+# ----------------- Space that no camera proves free -----------------
+def in_view(scene, c, x):
+    """Which points (N x 3) are inside the image of the camera c, and their pixels"""
+    x = (x - scene.E[c][:3, 3]) @ scene.E[c][:3, :3]
+    uv = x @ scene.K[c].T
+    uv = uv[:, :2] / uv[:, 2:]
+    return (x[:, 2] > .1) & (uv >= 0).all(1) & (uv < scene.size[c]).all(1), uv
+
+
+def unproven(job, q, ticks, step=.1, height=2., wider=.15):
+    """
+    The cautious rule of the safety systems (what is not seen to be free is occupied), without any skeleton: a voxel is free if a
+    camera sees it outside the boxes around the people it detects. The others may hide someone: people, their shadow behind them,
+    and what is outside every view. Returns the distance (ticks x Q, m) of each q from the closest of them.
+    """
+    scene, net, cams = C.Scene(job[0]), job[2], C.Scene(job[0]).camera_subset(job[4])
+    lo = np.append(q[:, :2].min(0), 0)
+    n = np.ceil((np.append(q[:, :2].max(0), height) - lo) / step).astype(int) + 1
+    grid = np.stack(np.meshgrid(*[lo[i] + step * np.arange(n[i]) for i in range(3)], indexing='ij'), -1).reshape(-1, 3)
+    views = {}
+    for c in cams:
+        seen, uv = in_view(scene, c, grid)
+        views[c] = np.flatnonzero(seen), uv[seen]
+    at = np.clip(np.rint((q - lo) / step).astype(int), 0, n - 1)
+    snapshots, out = scene.snapshots(net, '2d', job[4]), []
+    for t in ticks:
+        occupied = np.ones(len(grid), bool)
+        for c, (seen, uv) in views.items():
+            covered = np.zeros(len(seen), bool)
+            for k in snapshots[t][c]:
+                a, b = np.nanmin(k[:, :2], 0), np.nanmax(k[:, :2], 0)
+                if np.isfinite(a).all():
+                    m = wider * max(b - a)
+                    covered |= ((uv >= a - m) & (uv <= b + m)).all(1)
+            occupied[seen[~covered]] = False
+        occupied = occupied.reshape(n)
+        d = ndimage.distance_transform_edt(~occupied) * step if occupied.any() else np.full(n, 99.)
+        out.append(d[tuple(at.T)])
+    return np.array(out)
+
+
 # ----------------- Spread -----------------
 def fit_spread(data):
     e, V, S, n, k = (np.concatenate(x) for x in zip(*data))
@@ -246,11 +289,17 @@ def simulate(a):
     X, H = G[np.isfinite(G[..., 0])], ahead(scene, STEPS)
     q = rng.uniform(X.min(0) - 1, X.max(0) + 1, (Q, 3))
     q[:, 2] = rng.uniform(.6, 1.4, Q)
+    if MONITORED:                                                       # as many, but only where the robot is in view of a camera
+        q = np.concatenate([q] + [np.c_[rng.uniform(X.min(0)[:2] - 1, X.max(0)[:2] + 1, (Q, 2)), rng.uniform(.6, 1.4, Q)] for _ in range(20)])
+        q = q[np.any([in_view(scene, c, q)[0] for c in scene.camera_subset(job[4])], 0)][:Q]
     near = np.nan_to_num(np.linalg.norm(G[None] - q[:, None, None, None], axis=-1), nan=99.).min(3) < R      # Q x T x P
     begin = np.array([scene.t[scene.segment == s][0] for s in scene.segment])
     ticks = np.flatnonzero(scene.t - begin >= START * 1000)[::EVERY]
     one, scores, danger, absent = alone(job, r, par['distance']), {}, [], []
     models = [m for m in MODELS if m != 'cal' and m != 'views' or 'cov' in r]
+    if job[1] == 'unproven':
+        models, one = [], {}
+        scores['unproven', 0] = unproven(job, q, ticks) - R
     seconds = np.array(STEPS) / STEPS[-1] * SECONDS
     for t in ticks:
         end = min(t + H[-1] + 1, np.flatnonzero(scene.segment == scene.segment[t])[-1] + 1)
@@ -299,9 +348,9 @@ def table(title, runs, thresholds=None):
         print('| %s%s | %s' % (k[0], ' +1' * k[1], row))
 
 
-def parameters(scenes, pool, kind):
+def parameters(scenes, pool, kind, method='mapik2'):
     nets = ('yolo26s', 'vitpose')
-    d = pool.map(pairs, [(s, 'mapik2', n, kind, c) for s in scenes for n in nets for c in cameras_of(s, kind)])
+    d = pool.map(pairs, [(s, method, n, kind, c) for s in scenes for n in nets for c in cameras_of(s, kind)])
     par = fit_spread([x for x in d if x])
     par['distance'] = fit_distance(pool.map(distance_data, [(s, n) for s in scenes for n in nets]))
     return par
@@ -310,11 +359,11 @@ def parameters(scenes, pool, kind):
 def cameras_of(scene, kind):
     """The sets of cameras that exist for these results. 3D: fewer were run."""
     if scene.startswith('dev'):
-        return (TWO if kind == '2d' else ['k6+k10']) + ['k6+k8+k10', 'all']
+        return (ONE + TWO if kind == '2d' else ['k6+k10']) + ['k6+k8+k10', 'all']
     if scene == 'campus':
         names = C.Scene(scene).cameras
-        return ['+'.join(names[:i] + names[i + 1:]) for i in range(3)] + ['all'] if kind == '2d' else []
-    return TWO + MORE if kind == '2d' else ['k6+k10', 'k6+k8+k10', MORE[-1]]
+        return names + ['+'.join(names[:i] + names[i + 1:]) for i in range(3)] + ['all'] if kind == '2d' else []
+    return ONE + TWO + MORE if kind == '2d' else ['k6+k10', 'k6+k8+k10', MORE[-1]]
 
 
 def main():
@@ -322,47 +371,59 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('command', choices=['cross', 'fit', 'test'])
     ap.add_argument('groups', nargs='*')
-    ap.add_argument('--methods', default='mapik2')
+    ap.add_argument('--methods', default='mapik2', help='cross, fit: the only one')
     ap.add_argument('--kinds', default='2d,3d')
     ap.add_argument('--nets', help='default: yolo26s (dev) or yolo26x, vitpose')
+    ap.add_argument('--monitored', action='store_true', help='robot only in the places that at least one camera sees')
     a = ap.parse_args()
+    global MONITORED
+    MONITORED = a.monitored
     nets = a.nets.split(',') if a.nets else ['yolo26x' if a.command == 'test' else 'yolo26s', 'vitpose']
-    two = lambda x: x[0][4].count('+') == 1     # noqa: E731
+    group = lambda x: 'more' if x[0][4] == 'all' else ('one', 'two', 'more')[min(x[0][4].count('+'), 2)]     # noqa: E731
     known = json.load(open(OUT)) if os.path.exists(OUT) else {}
     with Pool(6) as pool:
         for kind in a.kinds.split(','):
-            def run(scenes, par, method='mapik2'):
+            ours = a.methods if a.command != 'test' else 'mapik2'
+
+            def run(scenes, par, method=ours):
                 jobs = [((s, method, n, kind, c), par) for s in scenes for n in nets for c in cameras_of(s, kind)]
                 return [x for x in pool.map(simulate, jobs, chunksize=1) if x]
 
             def limits(runs):
                 out = {}
-                for name, r in (('two', [x for x in runs if two(x)]), ('more', [x for x in runs if not two(x)])):
+                for name, r in ((g, [x for x in runs if group(x) == g]) for g in ('one', 'two', 'more')):
+                    if not r:
+                        continue
                     danger = np.concatenate([x[2].ravel() for x in r])
                     out[name] = {'%s%d' % k: useless(np.concatenate([x[1][k].ravel() for x in r]), danger, 1)[1] for k in r[0][1]}
                 return out
             if a.command == 'cross':
-                fold = {s: parameters([x for x in DEV if x != s], pool, kind) for s in DEV}
+                fold = {s: parameters([x for x in DEV if x != s], pool, kind, ours) for s in DEV}
                 runs = {s: run([s], fold[s]) for s in DEV}
-                for name in ('two', 'more'):
+                for name in ('one', 'two', 'more'):
                     for s in DEV:
-                        others = limits([x for k in DEV if k != s for x in runs[k]])[name]
-                        r = [x for x in runs[s] if two(x) == (name == 'two')]
+                        r = [x for x in runs[s] if group(x) == name]
                         if r:
+                            others = limits([x for k in DEV if k != s for x in runs[k]]).get(name)
                             table('%s, %s, %s cameras' % (s, kind, name), r, others)
-                    table('dev, %s, %s cameras' % (kind, name), [x for s in DEV for x in runs[s] if two(x) == (name == 'two')])
+                    r = [x for s in DEV for x in runs[s] if group(x) == name]
+                    if r:
+                        table('dev, %s, %s cameras' % (kind, name), r)
             elif a.command == 'fit':
-                known[kind] = parameters(DEV, pool, kind)
-                known[kind]['threshold'] = limits(run(DEV, known[kind]))
+                key = kind if ours == 'mapik2' else kind + ':' + ours
+                known[key] = parameters(DEV, pool, kind, ours)
+                known[key]['threshold'] = limits(run(DEV, known[key]))
                 json.dump(known, open(OUT, 'w'), indent=1)
             else:
                 for g in a.groups:
                     for method in a.methods.split(','):
-                        runs = run(GROUPS[g], known[kind], method)
-                        for name in ('two', 'more'):
-                            r = [x for x in runs if two(x) == (name == 'two')]
+                        own = known.get(kind + ':' + method, known[kind])       # the others: those of mapik2
+                        runs = run(GROUPS[g], own, method)
+                        for name in ('one', 'two', 'more'):
+                            r = [x for x in runs if group(x) == name]
                             if r:
-                                table('%s, %s, %s, %s cameras' % (g, method, kind, name), r, known[kind]['threshold'][name] if method == 'mapik2' else None)
+                                table('%s, %s, %s, %s cameras' % (g, method, kind, name), r,
+                                      own['threshold'].get(name) if method == 'mapik2' or kind + ':' + method in known else None)
 
 
 if __name__ == '__main__':

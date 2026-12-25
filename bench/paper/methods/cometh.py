@@ -24,6 +24,9 @@ Thresholds and every other parameter: the defaults of the repository, chosen on 
 
 --offline: writes also the version for recordings, with each pose corrected by those that came later (COMETH/smoother.py).
 
+--single (label mapik3): the same, but it does not wait for a second camera: a person that only one camera sees is placed by the
+feet on the floor and by the apparent length of the limbs, so one camera is enough.
+
 This is the second version of mapik (label mapik2). The first one (label mapik: also a floor, a prior on the inclination of
 the pelvis, a forgetting that depends on the speed, a lateral error that grows with the distance, a network that guesses the
 keypoints nobody sees, learned joint limits) is in the commits 2de6964 of this repository and 204c6e9 of COMETH.
@@ -251,6 +254,7 @@ def main():
     ap.add_argument('--label')
     ap.add_argument('--prior', default=PRIOR)
     ap.add_argument('--covariance', action='store_true', help='write also the covariance of each joint (.cov.npz, same rows as the result)')
+    ap.add_argument('--single', action='store_true', help='2D: also the people that one camera sees (COMETH_RAY_SINGLE); label mapik3')
     ap.add_argument('--offline', action='store_true', help='write also the offline version (label + -offline)')
     a = ap.parse_args()
     off = [x for x in a.off.split(',') if x]
@@ -260,7 +264,10 @@ def main():
         where = P if hasattr(P, k) else GO
         assert hasattr(where, k), k
         setattr(where, k, tuple(map(float, v.split('+'))) if '+' in v else float(v))
-    label = a.label or VERSION.get(a.method, a.method) + ''.join('-' + x for x in off)
+    if a.single:
+        assert a.kind == '2d' and a.method == 'mapik'
+        GO.COMETH_RAY_SINGLE = True
+    label = a.label or ('mapik3' if a.single else VERSION.get(a.method, a.method)) + ''.join('-' + x for x in off)
     # One for all the scenes: Nimble gives other names to the dofs of the models loaded after the first ones are gone
     ag = engine(a.kind, a.method, off, a.prior)(None, 67., 67., False, None, False, logging.CRITICAL, False)
     for name in a.scenes:

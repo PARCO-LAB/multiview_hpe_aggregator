@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from COMETH.COMETH import parameters as P
 from physics_aggregator import DynamicAggregator, log
 from util import KEY_MESSAGE, GlobalOption
 
@@ -20,11 +21,21 @@ class RayAggregator(DynamicAggregator):
 
     confirm_cameras = 3     # two cameras may agree by chance: rays of different people cross
     MIN_SIN = 0.17          # sine of the smallest angle between two rays to triangulate a point (10 degrees)
-    ANKLE_HEIGHT = 0.08     # m
+    ANKLE_HEIGHT = 0.1      # m, of a foot on the floor
 
     # Pairs of joints (indices in self.mapping) and longest distance between them (m)
     LIMBS = [((2, 0), .65), ((5, 8), .65), ((0, 10), .65), ((8, 11), .65), ((3, 6), .5), ((9, 4), .5), ((6, 7), .45), ((4, 1), .45),
              ((2, 5), .5), ((3, 9), .65), ((2, 3), .8), ((5, 9), .8)]
+
+    # One camera only (COMETH_RAY_SINGLE). Usual distances between the middle points of two sets of joints (m)
+    TORSO = [9, 3, 5, 2]    # shoulders, hips
+    SIZES = [((9, 3), (5, 2), .50), ((5,), (8,), .42), ((2,), (0,), .42), ((8,), (11,), .42), ((0,), (10,), .42), ((9,), (4,), .29),
+             ((3,), (6,), .29), ((4,), (1,), .25), ((6,), (7,), .25), ((9,), (3,), .34)]
+    LIMBS_SD = (0.3, 0.15)  # error of the distance told by the limbs, relative: size of the person not known yet, known
+    FOOT_SD = (0.03, 0.006) # of a foot on the floor: height of the ankle (m), direction of its ray (rad)
+    UPRIGHT_SD = (0.1, 0.5) # m, horizontal distance between the feet and the torso: standing, otherwise
+    UPRIGHT = (0.75, 1.15)  # m, height of the hips of a standing person
+    SIZE_STEPS = (15, 900)  # steps to know the size of a person, and those remembered
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -210,26 +221,106 @@ class RayAggregator(DynamicAggregator):
         left[:] = [p for i, p in enumerate(left) if i not in used]
         return found
 
+    # ----------------- A person seen by one camera only -----------------
+    def distance(self, camera, rays, size=None):
+        """
+        Where a person seen by one camera is, from two clues. The ray of an ankle meets the floor where the foot is: it does not
+        matter who the person is, but only the feet are there; the torso is above them if the person stands. The apparent length
+        of the limbs tells the distance of the whole body for a person of known size (1 = usual, None = not known): a limb seen from
+        one end looks shorter, so the longest ones count.
+        Returns horizontal distance (m) of the torso, its standard deviation, those of the ankles (R, L; NaN if it does not touch the
+        floor) and the logarithm of the size of the person if the feet tell it. None if there is not enough to say.
+        """
+        u = rays[self.mapping]
+        torso = u[self.TORSO][np.isfinite(u[self.TORSO, 0])]
+        if not len(torso):
+            return None
+        torso = torso.mean(axis=0)
+        axis = np.asarray(self.subscriber.camera_calibrations[camera][0], dtype=float)[:3, 2]
+        x = u / (u @ axis)[:, None]
+        ahead = self.flat(torso) / (torso @ axis)                           # horizontal distance per metre of depth
+        limbs = [length / max(np.linalg.norm(x[list(a)].mean(axis=0) - x[list(b)].mean(axis=0)), 1e-3) for a, b, length in self.SIZES]
+        limbs = np.sort([z for z in limbs if np.isfinite(z)])
+        if len(limbs) < 2 or ahead < 0.2:
+            return None
+        usual = limbs[0]**.17 * limbs[1]**.83 * ahead
+        mean, sd = usual * (size or 1), usual * (size or 1) * self.LIMBS_SD[size is not None]
+
+        above = self.center(camera) @ self.up - self.ANKLE_HEIGHT
+        ankles, ankles_sd, learned = np.full(2, np.nan), np.full(2, np.nan), None
+        for i, j in enumerate((self.RANKLE, self.LANKLE)):
+            if u[j] @ self.up < -.02 and above > 0:
+                ankles[i] = -above / (u[j] @ self.up) * self.flat(u[j])
+        if np.isfinite(ankles).any():
+            ankles[ankles > 1.15 * np.nanmin(ankles)] = np.nan              # the ray of a raised foot meets the floor farther away
+            foot = np.nanmean(ankles)
+            ankles_sd = np.hypot(self.FOOT_SD[0] * ankles / above, self.FOOT_SD[1] * ankles**2 / above)
+            hips = np.nanmean(u[self.TORSO[2:]], axis=0)
+            hips = self.center(camera) @ self.up + (hips @ self.up) * foot / self.flat(hips) if np.isfinite(hips).all() else np.nan
+            standing = self.UPRIGHT[0] < hips < self.UPRIGHT[1]
+            feet_sd = np.hypot(np.nanmean(ankles_sd), self.UPRIGHT_SD[not standing])
+            if abs(foot - mean) > 3 * np.hypot(sd, feet_sd):                # not its feet, or not on this floor
+                ankles[:] = np.nan
+            else:
+                learned = np.log(foot / usual) if standing else None
+                w = np.array([sd, feet_sd])**-2.
+                mean, sd = (w @ [mean, foot]) / w.sum(), w.sum()**-.5
+        return mean, sd, ankles, ankles_sd, learned
+
+    def flat(self, v):
+        """Length of the horizontal part"""
+        return np.linalg.norm(v - (v @ self.up) * self.up)
+
+    def facing_plane(self, camera, rays, distance):
+        """Points of the rays on the vertical plane that faces the camera, at that distance of the torso."""
+        u = rays[self.mapping]
+        facing = np.nanmean(u[self.TORSO], axis=0)
+        facing = facing - (facing @ self.up) * self.up
+        along = u @ (facing / np.linalg.norm(facing))
+        return self.center(camera) + u * np.where(along > 0, distance / np.where(along > 0, along, 1), np.nan)[:, None]
+
     def stand_on_floor(self, left):
-        """
-        A person seen by one camera only: where the ray of the lowest ankle meets the floor, upright and facing the camera.
-        It is just a first guess of the distance. Returns [([camera], [rays], points)]
-        """
+        """New models for the people that only one camera sees, upright and facing it. Returns [([camera], [rays], points)]"""
         found = []
         for camera, rays in left if GlobalOption.COMETH_RAY_SINGLE else []:
-            u, o = rays[self.mapping], self.center(camera)
-            with np.errstate(invalid='ignore', divide='ignore'):
-                feet = [(self.ANKLE_HEIGHT - o @ self.up) / (u[j] @ self.up) * u[j] for j in (self.RANKLE, self.LANKLE)
-                        if (u[j] @ self.up) * (self.ANKLE_HEIGHT - o @ self.up) > 0]
-            if not feet:
-                continue
-            foot = min(feet, key=np.linalg.norm)            # the ray of a raised foot meets the floor farther away
-            facing = foot - (foot @ self.up) * self.up      # normal of the vertical plane of the person
-            along = u @ facing
-            points = o + u * np.where(along > 0, (foot @ facing) / along, np.nan)[:, None]
-            if self.plausible_body(points):
-                found.append(([camera], [rays], points))
+            where = self.distance(camera, rays)
+            if where is not None:
+                points = self.facing_plane(camera, rays, where[0])
+                if self.plausible_body(points):
+                    found.append(([camera], [rays], points))
         return found
+
+    def distance_rays(self, s):
+        """
+        What tells how far is the person of a model seen by one camera only, as one more camera beside it: its rays, with a
+        large error, cross those of the real one at the right distance. Also learns the size of a person never triangulated.
+        Returns [(rays, center, confidences)]
+        """
+        camera, rays = s.measurement_cameras[0], s.measurements[0]
+        triangulated, sizes, scales = np.isfinite(s.height_history.valid_mean()), getattr(s, 'sizes', []), s._nimble.getBodyScales()
+        known = triangulated or len(sizes) >= self.SIZE_STEPS[0]
+        where = self.distance(camera, rays, float(np.mean(scales)) if known else None)
+        if where is None:
+            return []
+        distance, sd, ankles, ankles_sd, size = where
+        if size is not None and not triangulated:
+            s.sizes = sizes = sizes[-self.SIZE_STEPS[1]:] + [size]
+            size = float(np.clip(np.exp(np.median(sizes)), .85, 1.15))
+            if len(sizes) >= self.SIZE_STEPS[0] and abs(size - np.mean(scales)) > .005:
+                s._nimble.setBodyScales(np.full_like(scales, size))
+        points = self.facing_plane(camera, rays, distance)
+        aside = np.asarray(self.subscriber.camera_calibrations[camera][0], dtype=float)[:3, 0]
+        center = np.nanmean(points[self.TORSO], axis=0) - 5 * aside
+        virtual = np.full_like(points, np.nan)
+        virtual[self.TORSO] = points[self.TORSO] - center
+        error = np.full(len(points), 2 * sd)                                # that of the mean of four is half of it
+        for i, j in enumerate((self.RANKLE, self.LANKLE)):
+            if np.isfinite(ankles[i]):
+                u = rays[self.mapping[j]]
+                virtual[j], error[j] = self.center(camera) + u * ankles[i] / self.flat(u) - center, ankles_sd[i]
+        virtual /= np.linalg.norm(virtual, axis=1, keepdims=True)
+        # The standard deviation of a target is MAP_KEYPOINT_SD / confidence^MAP_CONFIDENCE_POWER
+        return [(virtual, center, np.minimum((P.MAP_KEYPOINT_SD / error)**(1 / P.MAP_CONFIDENCE_POWER), 1))]
 
     def plausible_body(self, x):
         seen = np.isfinite(x[:, 0])
@@ -250,7 +341,12 @@ class RayAggregator(DynamicAggregator):
         if s.pose is None:
             s.mapIK([s.first_points], [None], self.prior, dt=dt)
         else:
-            s.mapIK([m[self.mapping] for m in s.measurements], [self.center(c) for c in s.measurement_cameras], self.prior, dt=dt, rays=True,
-                    confidences=[self.confidences[id(m)] for m in s.measurements])
+            views = [(m[self.mapping], self.center(c), self.confidences[id(m)]) for m, c in zip(s.measurements, s.measurement_cameras)]
+            seen = np.isfinite([v[0][:, 0] for v in views]).sum(axis=0)
+            if GlobalOption.COMETH_RAY_SINGLE and len(views) == 1:
+                views += self.distance_rays(s)
+            rays, centers, confidences = zip(*views)
+            s.mapIK(list(rays), list(centers), self.prior, dt=dt, rays=True, confidences=list(confidences))
+            s.keypoint_views = seen
         s.pose = s.to_numpy().reshape(-1, 3)
         s.spread = s.keypoint_covariance.mean(axis=0) / GlobalOption.COMETH_RAY_TOLERANCE**2

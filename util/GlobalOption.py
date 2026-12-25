@@ -90,6 +90,6 @@ COMETH_SAME_DISTANCE = 0.1 # m, the same, even if one camera measured both: it d
 # 2D input (ray_aggregator.py)
 COMETH_RAY_DISTANCE = 0.25 # m, median distance of the joints of a model from the rays of a person to assign it
 COMETH_RAY_TOLERANCE = 0.1 # m, uncertainty of a model above which its distances from the rays count less
-COMETH_RAY_SINGLE = False # new people also from one camera, placed where their feet meet the floor: rough, 20-30 cm off
+COMETH_RAY_SINGLE = False # people seen by one camera only too: the distance comes from their feet on the floor and from their size
 COMETH_RAY_MATCH = 0.1 # m, median distance between the rays of two cameras to be the same new person
 COMETH_MAX_DISAGREEMENT = 0.15 # m, distance of a joint from the median of the cameras to discard it
