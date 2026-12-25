@@ -51,6 +51,9 @@ GROUPS = {              # scenes, networks, kinds, cameras
     'panoptic': (PAN, ['vitpose'], ['2d', '3d'], [F, 'k6+k10']),
     'hidden': (PAN, ['vitpose-occ'], ['2d', '3d'], [F, 'k6+k10']),
     'h36m_five': (['h36m_s%d' % i for i in (1, 5, 6, 7, 8)], ['vitpose'], ['2d'], ['all', A + '+' + B]),
+    'dev_one': (['dev_haggling', 'dev_sports', 'dev_build', 'dev_ultimatum'], ['yolo26s', 'vitpose'], ['2d'], ['k6', 'k8', 'k10']),     # one camera
+    'panoptic_one': (PAN, ['vitpose'], ['2d'], ['k6', 'k8', 'k10']),
+    'h36m_one': (['h36m_s9', 'h36m_s11'], ['vitpose'], ['2d'], ['c54138969', 'c55011271', 'c58860488', 'c60457274']),
     'h36m_two': (['h36m_s9', 'h36m_s11'], ['vitpose'], ['2d'], ['all', A + '+' + B]),
     'single': (PAN[:2] + ['h36m_s6', 'h36m_s8'], ['vitpose'], ['2d'], [F + ',' + 'all', 'k6+k10,' + A + '+' + B]),    # one person
 }

@@ -25,6 +25,7 @@
 #        code, REV=117e047, has no --aggregator flag and no ENABLE_PATCH_FOR_ICE: run it with RAW3D=0 and
 #        CONVERT=false to skip the 2.5D), AGG_ARGS=extra multip_aggregator args.
 #      PRIOR=<npz> sets cometh-prior: COMETH uses mapIK with that prior on the poses (absolute path).
+#      SINGLE=1 sets cometh-single: with AGGREGATOR=cometh-rgb, also the people that only one camera sees.
 #      IMAGE=<docker image> runs a published aggregator image instead (its own flag value applies); with
 #        AGGREGATOR=bevibe, an image of Dockerfile.bevibe, started as on the cluster (own CMD, 1 CPU, 2000 MiB).
 # Output: bench/out/<bench>/<label>_agg.jsonl (+ logs). Score it with mqtt_maeve_cpp/tool/eval_aggregator.py (Vicon,
@@ -57,6 +58,8 @@ else
 fi
 sed -i '/^cometh-prior=/d' "$AGG_INI"
 [ -z "${PRIOR:-}" ] || sed -i "/^\[GENERAL\]/a cometh-prior=$PRIOR" "$AGG_INI"
+sed -i '/^cometh-single=/d' "$AGG_INI"
+[ -z "${SINGLE:-}" ] || sed -i "/^\[GENERAL\]/a cometh-single=true" "$AGG_INI"
 docker rm -f bench-mqtt bench-agg >/dev/null 2>&1 || true
 docker run -d --rm --name bench-mqtt --network host -v "$B/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
     eclipse-mosquitto:2 >/dev/null

@@ -820,6 +820,88 @@ Su ultimatum2 con due camere `mapik2` trova il 90,0% delle persone, MVPose il 96
 .venv/bin/python bench/paper/entrances.py
 ```
 
+#### Da una a N camere (`mapik3`, 25-12-2026)
+
+**Domanda:** con una sola camera RGB il modello sta in piedi grazie al prior? **Da solo no.** Con il solo prior la posa è verosimile, ma la distanza dalla camera non è osservabile: errore 58 cm e 54% di persone trovate. Bastano però due indizi geometrici, scritti come misure in più di `mapIK`:
+
+1. **Piedi sul pavimento.** Il raggio di una caviglia incontra il pavimento dove sta il piede, chiunque sia la persona e in qualunque postura (errore 1–2%). Vincola la caviglia. Il busto è legato ai piedi solo se la persona è in piedi (10 cm; seduta o a terra 50 cm).
+2. **Lunghezza apparente degli arti**, debole (30%, poi 15% quando la statura è nota). La statura si impara dal rapporto fra i due indizi, dopo 15 fotogrammi.
+
+Si accende con `COMETH_RAY_SINGLE` (`[GENERAL] cometh-single=true` dal vivo, `--single` in `methods/cometh.py`, etichetta `mapik3`); spento, i risultati sono identici al bit a `mapik2`. È lo stesso motore: ogni persona usa le camere che la vedono in quell'istante, da 1 a N. Parametri scelti su `dev_*`, `h36m_s6` e `h36m_s8` e congelati nel commit `eda4d70`. **Attenzione:** una prima versione era già stata provata con una camera su haggling, ultimatum, office1, H36M, Shelf e Campus, e i suoi errori su Shelf e H36M hanno suggerito la seconda. Mai viste con una camera: office2, haggling2, ultimatum2.
+
+**Una camera**, ViTPose (errore assoluto medio in mm / % di giunti entro 10 cm; persone inquadrate, abbinate entro 1 m; Kinect 6, 8 e 10 una alla volta):
+
+| | mapik3 | solo prior (prima) | Multi-HMR |
+|---|---|---|---|
+| sviluppo Panoptic | **134 / 53** | 578 / 4 | – |
+| sviluppo H36M (S6, S8) | **133 / 53** | 535 / 3 | – |
+| haggling | **101 / 59** | 437 / 11 | 292 / 16 |
+| ultimatum | **141 / 50** | 484 / 6 | 443 / 8 |
+| office1 | **153 / 45** | 489 / 4 | 342 / 18 |
+| H36M S9 | **153 / 46** | – | 320 / 8 |
+| H36M S11 | **161 / 47** | – | 340 / 5 |
+| Shelf (zero dei dati) | 336 / 6 | 509 / 2 | **205 / 25** |
+| Shelf (quota del pavimento corretta) | **135 / 53** | – | 205 / 25 |
+| Campus | **249 / 15** | 532 / 2 | – |
+
+- L'errore è quasi tutto nella distanza (5–13 cm), di lato è 4–6 cm. **Nella forma della posa Multi-HMR è migliore su tutte le scene tranne office1**: con allineamento 67–81 mm contro 72–95.
+- Multi-HMR 672-S su Panoptic si riproietta 20–40 px troppo in basso (su H36M e Shelf no: non è la calibrazione).
+- **La quota del pavimento va misurata.** In Shelf le caviglie annotate sono a −2 cm: lo zero non è il pavimento, e l'errore passa da 13 a 34 cm. Su due scene di sviluppo, un errore di quota di 5 cm porta l'errore da 11 a 12–14 cm, di 10 cm a 16.
+- Confronto non diretto con i metodi monoculari: Ray3D dichiara 109,5 mm assoluti su H36M, ma è addestrato su H36M; qui nessuna parte lo è, e protocollo e giunti sono diversi.
+- **Ablazione** (sviluppo Panoptic / H36M, mm; fra parentesi la posa allineata): completo 134 / 133 (92 / 77); senza prior 163 / 172 (122 / 112); senza memoria 136 / 123 (92 / 75); senza offset 147 / 135 (99 / 91). Il prior serve alla posa, il pavimento alla posizione; la memoria con una camera non aiuta.
+
+**Due o più camere:** il guadagno più utile. Chi è visto da una sola camera ha subito uno scheletro, che si corregge quando arriva la seconda (mm / % entro 10 cm / % persone trovate; YOLO26x e ViTPose):
+
+| 2 camere | mapik3 | mapik2 | migliore degli altri per ogni voce |
+|---|---|---|---|
+| haggling2 | 53,0 / 90,9 / 99,7 | 53,2 / 90,7 / 99,5 | 61,7 / 85,5 / 97,7 |
+| ultimatum2 | **67,0 / 84,4 / 99,7** | 80,4 / 71,8 / 90,0 | 111,3 / 69,8 / 96,4 |
+| haggling | 64,5 / **84,3 / 99,3** | 65,0 / 79,8 / 94,1 | 78,9 / 76,6 / 96,2 |
+| ultimatum | **78,2 / 79,6 / 99,7** | 82,9 / 73,2 / 92,4 | 118,0 / 66,8 / 96,7 |
+| campus | 138,9 / 47,7 / **95,3** | 110,6 / 45,7 / 79,1 | 110,7 / 32,6 / 71,8 |
+
+Con 3 o più camere è pari a `mapik2`. Su Campus le persone in più sono localizzate peggio, quindi l'errore medio sale, e quelle non annotate passano dal 24 al 31%.
+
+**Chi entra** (secondi, media e massimo, ViTPose, due camere): dev_sports 2,6 (9,8) → 0,2 (1,1); haggling 0,8 → 0,2; ultimatum2 1,4 → 0,3; campus 4,5 (17,2) → 0,4 (3,0). È quasi il momento in cui la prima camera la vede. Sempre solo 12 ingressi.
+
+**Robot virtuale**, solo nei punti che almeno una camera inquadra (`--monitored`, quindi non confrontabile con la tabella sopra). Tempo fermo inutilmente (%) all'1% di pericoli mancati, haggling2 + ultimatum2:
+
+| | 1 camera | 2 camere | 3 e 5 |
+|---|---|---|---|
+| mapik2, margine fisso, solo scheletri | – | 46,2 | 5,4 |
+| **mapik3, margine fisso, solo scheletri** | 79,6 | **8,0** | 5,1 |
+| mapik3, covarianza, +1 | 41,3 | **6,9** | **3,9** |
+| mapik3, numero di camere, +1 | 35,5 | 7,2 | 4,0 |
+| mvpose, margine fisso, +1 | – | 10,4 | 7,0 |
+| pose2sim, margine fisso, +1 | – | 11,8 | 5,4 |
+| rpt, margine fisso, +1 | – | 14,2 | 5,4 |
+| spazio non visto = occupato (`unproven`) | 71,2 | 82,5 | 96,8 |
+
+- Lo scheletro da una camera sostituisce la regione `+1`: con due camere aggiungerla cambia poco.
+- **La regola prudente** (è libero solo ciò che una camera vede fuori dai riquadri delle persone) con due camere costa 10–20 volte di più: 82,5% all'1% di mancati, 49,6% al 5% (contro 8,0 e 2,3). È una versione semplice, con i riquadri dei rilevamenti e non le sagome: va migliorata prima di pubblicarla.
+- **Una camera non basta per il robot**: all'1% di mancati si ferma inutilmente nel 24–41% del tempo; al 5% nel 7–9%. Su Campus con una camera l'1% non si raggiunge.
+- Campus, due camere, 2% di mancati: 63,3 → 17,0 (solo scheletri, margine fisso); 11,6 con covarianza e `+1`.
+
+**Incertezza con una camera** (`calibration.py --method mapik3 --on dev_one`): la regione al 95% contiene il vero nel 93–97% dei casi su Panoptic e nel 98–99% su H36M. A pari sicurezza il margine della covarianza è del 21–24% più stretto di un margine costante su H36M (29–32 cm contro 38–41), e fra 0 e 17% su Panoptic.
+
+**Letteratura** (`~/.cache/paper/literature_one_camera.md`, 43 lavori, quasi tutti letti solo nell'abstract): gli ingredienti esistono già separati: Ray3D (arXiv 2203.11471, raggi e altezza della camera), MonoLoco (1906.06059, statura e incertezza), MetricPose (2611.08954, contatto col pavimento), UPose3D (2404.14634, numero di viste qualsiasi). Non è stato trovato un motore unico da 1 a N camere che impara la statura di ciascuno e dà una covarianza lunga lungo lo sguardo. La regola "non visto = occupato" è nota (Flacco e De Luca 2017, Hänel 2012): nuova può essere solo la misura congiunta con le persone mancanti. arXiv 2610.40199 misura pericoli mancati e fermate inutili con una camera RGB.
+
+**Dal vivo** via MQTT (`bench/run.sh`, haggling, ViTPose; una corsa per riga; con meno camere le altre trasmettono fotogrammi senza persone):
+
+| | DetRe | DetPr | ID switch | errore medio | entro 10 cm |
+|---|---|---|---|---|---|
+| solo k8 | 99% | 98% | 1 | 10,4 cm | 63% |
+| k6+k10 | 99% | 99% | 0 | 4,7 cm | 94% |
+| k6+k10, opzione spenta | 97% | 99% | 0 | 4,6 cm | 95% |
+| tutte e 5 | 100% | 98% | 0 | 3,3 cm | 99% |
+
+```bash
+.venv/bin/python bench/paper/methods/cometh.py panoptic_ultimatum2 --net vitpose --kind 2d --single --covariance --cameras k6,k6+k10
+.venv/bin/python bench/paper/one_camera.py panoptic_ultimatum2 --cameras k6
+.venv/bin/python bench/paper/guard.py test new campus --kinds 2d --monitored --methods mapik3,mapik2,unproven,mvpose
+PRIOR=~/.cache/cometh/pose_prior.npz SINGLE=1 AGGREGATOR=cometh-rgb bench/panoptic_all.sh <etichetta> yolo26s_2d
+```
+
 #### Versione 1 (`mapik`): primi test
 
 La configurazione è stata congelata prima di questi test (aggregatore `2de6964`, COMETH `204c6e9`).
